@@ -199,3 +199,10 @@ Apartman kapısı duvardan yaklaşık 2,86 m açıktaydı: v2'deki gibi `bb.max.
 - **Net Kâr:** kasada her satılan ürün için (satış fiyatı − alış maliyeti) eklenir; kampanya başlatılınca kampanya ücreti düşülür. Stok siparişi kârı düşürmez. 🏆 Pehlivan Market Kâr Liderliği en yüksek Net Kâr'a göre sıralar; satırda Ciro · Gün · satış sayısı gösterilir. Yalnız marketSeason === 2 kayıtları listelenir.
 - **?qa=1:** Otomatik testlerde Supabase players tablosuna yazılmaz.
 - Yedek: `yedek-karakter-kar-sifirlama-oncesi` (51dbef0).
+
+## Supabase Taşıması — aile-oyun projesi
+- Arka uç, mevcut **aile-oyun** Supabase projesine (qokjbyhtsyhbhtxlshaz, eu-central-1) taşındı. Oyun yalnızca kendine ait **public.pehlivan_market_players** tablosunu kullanır; başka oyun tablosuna dokunulmaz.
+- src/net.ts tablo adı players → pehlivan_market_players (okuma, tekil okuma, upsert, realtime postgres_changes).
+- aile-oyun'da anonim giriş kapalı olduğu için istemci anon rolüyle çalışır; RLS: SELECT/INSERT/UPDATE anon + authenticated. DELETE istemciye verilmedi. owner_id boş kalabilir, bu yüzden isim sahipliği cihazlar arasında artık sunucuda doğrulanmaz.
+- Bağlantı adresi ve genel anon anahtarı src/net.ts içinde sabittir; GitHub Actions secret'ları hâlâ eski projeyi gösterdiği için ortam değişkenleri kullanılmaz. Arayüzde gösterilmez.
+- Yedek: yedek-supabase-tasima-oncesi (354bf0f).

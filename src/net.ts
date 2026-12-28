@@ -6,6 +6,9 @@ export interface PosMsg { id: string; x: number; y: number; z: number; ry: numbe
 export interface PresenceMeta { id: string; name: string; rank: string; color: string; points: number; at: number; char?: CharConfig; marketEarned?: number; marketSeason?: number; marketProfit?: number; marketDay?: number; marketSold?: number }
 /** ?qa=1: otomatik testler Supabase players tablosuna yazmaz */
 export const QA_MODE = (() => { try { return new URLSearchParams(location.search).get('qa') === '1'; } catch { return false; } })();
+const SUPABASE_URL = 'https://qokjbyhtsyhbhtxlshaz.supabase.co';
+const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InFva2pieWh0c3loYmh0eGxzaGF6Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTg0NTY4NTIsImV4cCI6MjExNDAzMjg1Mn0.07aBs_bjkJaISxSUoBxy7DhjPbMWd_4Lm1TJr_fbKe8';
+const TABLE = 'pehlivan_market_players';
 export type NetMode = 'offline' | 'online';
 export type ConnState = 'connecting' | 'connected' | 'disconnected' | 'offline';
 export interface NetHandlers {
@@ -80,9 +83,9 @@ export class Net {
 
   async start() {
     await this.stop();
-    // Bağlantı bilgileri yalnızca build ortam değişkenlerinden gelir (VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY)
+    // Bağlantı: aile-oyun projesi (aşağıdaki sabitler; GitHub secret'ları eski projeyi gösterdiği için ortam değişkeni kullanılmaz)
     try { localStorage.removeItem('pm3_supabase'); } catch { /* eski tarayıcı ayarı */ }
-    const url = (import.meta.env.VITE_SUPABASE_URL ?? '').trim(), key = (import.meta.env.VITE_SUPABASE_ANON_KEY ?? '').trim();
+    const url = SUPABASE_URL, key = SUPABASE_ANON_KEY;
     if (!url || !key) return this.startOffline('Çevrimdışı mod — sunucu ayarlanmadı (aynı tarayıcıdaki sekmeler birbirini görür)');
     try {
       this.setConn('connecting');
@@ -94,8 +97,9 @@ export class Net {
         const { data, error } = await this.sb.auth.signInAnonymously();
         if (!error) this.uid = data.user?.id ?? null;
       }
-      this.canWrite = !!this.uid;
-      const { data, error } = await this.sb.from('players').select('*').order('points', { ascending: false }).limit(300);
+      // aile-oyun'da anonim giriş kapalı: anon rolü RLS ile kendi tablosuna yazabilir
+      this.canWrite = true;
+      const { data, error } = await this.sb.from(TABLE).select('*').order('points', { ascending: false }).limit(300);
       if (error) throw error;
       this.mode = 'online';
       const rows = (data as Row[]).map(fromRow); this.h.rows(rows);
@@ -127,7 +131,7 @@ export class Net {
       .on('broadcast', { event: 'emote' }, ({ payload }) => { if (gen === this.gen) this.h.emote((payload as { id: string }).id, (payload as { e: string }).e); })
       .on('broadcast', { event: 'ev' }, ({ payload }) => { if (gen === this.gen) { const p = payload as { k: string; d: Record<string, unknown> }; this.h.ev(p.k, p.d); } })
       .on('presence', { event: 'sync' }, () => { if (gen === this.gen) this.emitPresence(); })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'players' }, (pl) => { const r = pl.new as Row; if (gen === this.gen && r && r.id) this.h.row(fromRow(r)); })
+      .on('postgres_changes', { event: '*', schema: 'public', table: TABLE }, (pl) => { const r = pl.new as Row; if (gen === this.gen && r && r.id) this.h.row(fromRow(r)); })
       .subscribe((st, err) => {
         if (gen !== this.gen) return;
         if (st === 'SUBSCRIBED') {
@@ -214,7 +218,7 @@ export class Net {
   /** Bu isim başka bir cihaza (anonim kullanıcıya) mı ait? */
   async loadPlayer(id: string): Promise<{ row: PlayerData | null; foreign: boolean }> {
     if (this.mode === 'online' && this.sb) {
-      const { data, error } = await this.sb.from('players').select('*').eq('id', id).maybeSingle();
+      const { data, error } = await this.sb.from(TABLE).select('*').eq('id', id).maybeSingle();
       if (!error && data) { const r = data as Row; return { row: fromRow(r), foreign: !!(r.owner_id && this.uid && r.owner_id !== this.uid) }; }
     }
     return { row: localPlayers()[id] ?? null, foreign: false };
@@ -247,7 +251,7 @@ export class Net {
     p.updatedAt = Date.now(); saveLocal(p);
     if (QA_MODE) return true; // ?qa=1: test koşuları canlı oyuncu tablosuna yazmaz
     if (this.mode === 'online' && this.sb && this.canWrite) {
-      const { error } = await this.sb.from('players').upsert(toRow(p), { onConflict: 'id' });
+      const { error } = await this.sb.from(TABLE).upsert(toRow(p), { onConflict: 'id' });
       if (error && Date.now() - this.lastErr > 15000) { this.lastErr = Date.now(); console.warn('[net] kayıt hatası', error.message); this.h.status('Kayıt hatası — tekrar denenecek', 'online'); }
       return !error;
     }
