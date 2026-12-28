@@ -93,10 +93,7 @@ export class Net {
       this.sb = createClient(url, key, { auth: { persistSession: true, storageKey: 'pm3-auth' }, realtime: { params: { eventsPerSecond: 30 } } });
       const { data: s } = await this.sb.auth.getSession();
       this.uid = s.session?.user.id ?? null;
-      if (!this.uid) {
-        const { data, error } = await this.sb.auth.signInAnonymously();
-        if (!error) this.uid = data.user?.id ?? null;
-      }
+      // aile-oyun'da anonim giriş kapalı olduğundan signInAnonymously çağrılmaz (422 konsol hatası üretirdi)
       // aile-oyun'da anonim giriş kapalı: anon rolü RLS ile kendi tablosuna yazabilir
       this.canWrite = true;
       const { data, error } = await this.sb.from(TABLE).select('*').order('points', { ascending: false }).limit(300);
