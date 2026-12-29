@@ -224,3 +224,8 @@ Apartman kapısı duvardan yaklaşık 2,86 m açıktaydı: v2'deki gibi `bb.max.
 - Marketin tam kaydı sunucuda `public.pehlivan_market_accounts` içinde tutulur. Şifreler bcrypt, oturum anahtarları SHA-256 ile saklanır. İstemci tablolara doğrudan yazamaz; yalnızca `supabase/accounts-s3.sql` içindeki fonksiyonlar kullanılır.
 - Lider tablosu tüm kayıtlı oyuncuları Net Kâr'a göre sıralar ve ciroyu gösterir.
 - `?qa=1` yalnızca yerel deneme hesabı kullanır; sunucuya yazmaz.
+
+## Satış Yöntemleri (29.12.2026)
+- PehlivanOS → 🛍️ Satış Yöntemleri: 10 kategoride 120 yöntem. Veri ve kurallar `src/sales.ts`, arayüz `src/salesUI.ts` içindedir.
+- Aynı anda en fazla 6 yöntem çalışır; ortak etkiler sınırlıdır ve bu yöntemlerle en fazla 8 müşteri olur. Süreler market açıkken azalır.
+- Sunucu market kaydındaki isteğe bağlı `sales` alanında saklanır. Sezon 3 değişmedi; eski kayıtlar çalışmaya devam eder.

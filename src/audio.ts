@@ -51,6 +51,10 @@ export class Audio {
       if (station !== 2 && b % 2 === 1) this.tone(6000, 0, .03, 'square', .02);
     }, step);
   }
+  storeNote(freq: number, lively: boolean) {
+    if (!this.enabled || !this.ctx || this.ctx.state !== 'running' || !this.master) return;
+    this.tone(freq, 0, lively ? .35 : 1.1, lively ? 'triangle' : 'sine', .07);
+  }
   play(kind: Sfx) {
     if (!this.enabled) return;
     if (!this.ensure()) return;

@@ -3,6 +3,8 @@ import { Avatar } from './avatar';
 import { Audio } from './audio';
 import { World } from './world';
 import { QA_MODE } from './accounts';
+import * as Sales from './sales';
+import { renderSalesUI, type SalesUIState } from './salesUI';
 
 export interface SimProduct {
   id: string;
@@ -70,6 +72,7 @@ interface SimSave {
   itemsSold: number;
   campaignSpent: number;
   pendingBoxes?: { productId: string; qty: number }[];
+  sales?: Sales.SalesSave;
 }
 
 interface DeliveryBox {
@@ -110,6 +113,8 @@ interface SimCustomer {
   cashGiven: number;
   bagMesh: THREE.Mesh;
   exitX: number;
+  sales?: Sales.SalesTotal;
+  salesSaved?: number;
 }
 
 export const MARKET_SEASON = 3;
@@ -178,7 +183,15 @@ export class SupermarketSim {
   checkoutCust: SimCustomer | null = null;
   dayModalOpen = false;
   leaderOpen = false;
-  private pcTab: 'order' | 'campaign' | 'manage' = 'order';
+  private pcTab: 'order' | 'campaign' | 'manage' | 'sales' = 'order';
+  private salesUI: SalesUIState = { cat: 'all', query: '', confirm: '' };
+  private salesCache = new Map<string, Sales.SalesTotal>();
+  private salesTick = 0;
+  private salesSaveTick = 0;
+  private salesMusicTick = 0;
+  private salesMusicNote = 0;
+  private salesSign: THREE.Sprite | null = null;
+  private salesSignKey = '';
   private cardInput = '';
   private cashChangeGiven = 0;
 
@@ -260,6 +273,9 @@ export class SupermarketSim {
       prices: { ...def.prices, ...(parsed.prices ?? {}) },
       stats: { ...def.stats, ...(parsed.stats ?? {}) },
     };
+    if (parsed.sales !== undefined) this.state.sales = Sales.normalizeSales(parsed.sales);
+    this.salesCache.clear();
+    this.refreshSalesSign();
     for (const b of this.boxes) { this.outBoxGroup.remove(b.mesh); this.deps.world.interiorGroup.remove(b.mesh); }
     this.boxes = []; this.carried = null; this.carryMesh.visible = false;
     for (const b of parsed.pendingBoxes ?? []) {
@@ -281,7 +297,8 @@ export class SupermarketSim {
       this.state.level++;
       this.deps.audio.play('done');
       this.deps.confetti(40);
-      this.deps.toast('🎉 Mağaza Seviyesi Atladı: Sv. ' + this.state.level + '!', 3500, true);
+      const unlocked = Sales.SALES_METHODS.filter(m => m.level === this.state.level).length;
+      this.deps.toast('🎉 Mağaza Seviyesi Atladı: Sv. ' + this.state.level + '!' + (unlocked ? ' ' + unlocked + ' yeni satış yöntemi açıldı.' : ''), 3500, true);
     }
   }
 
@@ -551,10 +568,15 @@ export class SupermarketSim {
     this.deps.toast('☀️ Gün ' + this.state.day + ' başladı! (08:00)', 2600, true);
   }
 
-  effectivePrice(productId: string): { price: number; discountPct: number } {
+  effectivePrice(productId: string, customer?: SimCustomer): { price: number; discountPct: number } {
     const p = SIM_PRODUCTS.find(x => x.id === productId);
     const base = this.state.prices[productId] ?? p?.market ?? 20;
     const ac = this.activeCampaign;
+    const st = customer ? customer.sales : (Sales.enabledMethods(this.state.sales).length ? this.salesNow() : undefined);
+    if (st && (st.allDiscount || st.discount[productId])) {
+      const cd = ac && (ac.def.products === 'all' || ac.def.products.includes(productId)) ? ac.def.discountPct : 0;
+      return Sales.salesPrice(base, productId, st, cd);
+    }
     if (ac && (ac.def.products === 'all' || ac.def.products.includes(productId))) {
       const disc = Math.max(1, roundHalf(base * (1 - ac.def.discountPct / 100)));
       return { price: disc, discountPct: ac.def.discountPct };
@@ -638,7 +660,7 @@ export class SupermarketSim {
     this.leaderEl.querySelector('#simLeadOk')!.addEventListener('click', () => this.closeAllModals());
   }
 
-  openPc(tab: 'order' | 'campaign' | 'manage' = 'order') {
+  openPc(tab: 'order' | 'campaign' | 'manage' | 'sales' = 'order') {
     this.closeAllModals();
     this.pcOpen = true;
     this.pcTab = tab;
@@ -647,16 +669,20 @@ export class SupermarketSim {
   }
 
   private cartTotals() {
-    let items = 0, sub = 0;
+    let items = 0, sub = 0, original = 0;
+    const t = this.salesNow();
     for (const [id, q] of Object.entries(this.cart)) {
       if (q <= 0) continue;
       const p = SIM_PRODUCTS.find(x => x.id === id);
       if (!p) continue;
       items += q;
-      sub += q * p.boxQty * p.cost;
+      const box = p.boxQty * p.cost;
+      original += q * box;
+      sub += q * (t.wholesale ? roundHalf(box * (1 - t.wholesale / 100)) : box);
     }
-    const ship = items === 0 ? 0 : sub >= 500 ? 0 : 25;
-    return { items, sub, ship, total: sub + ship };
+    const baseShip = items === 0 ? 0 : sub >= 500 ? 0 : 25;
+    const ship = roundHalf(baseShip * (1 - t.shipping / 100));
+    return { items, sub, ship, total: sub + ship, savings: original - sub };
   }
 
   addToCart(productId: string, delta = 1) {
@@ -667,11 +693,15 @@ export class SupermarketSim {
   }
 
   placeOrder(): boolean {
-    const { items, total } = this.cartTotals();
+    const { items, total, savings } = this.cartTotals();
     if (items === 0) { this.deps.toast('Sepet boş!', 1600); return false; }
     if (this.state.balance < total) { this.deps.audio.play('error'); this.deps.toast('❌ Yetersiz bakiye!', 2000); return false; }
     this.state.balance = roundHalf(this.state.balance - total);
     this.state.stats.spent = roundHalf(this.state.stats.spent + total);
+    if (savings > 0) {
+      this.state.netProfit = r2((this.state.netProfit ?? 0) + savings);
+      this.deps.onEarn?.(this.state.totalEarned);
+    }
     for (const [id, count] of Object.entries(this.cart)) {
       const p = SIM_PRODUCTS.find(x => x.id === id);
       if (!p) continue;
@@ -712,15 +742,16 @@ export class SupermarketSim {
       }).join('') +
       '</div>'
     ) : '';
-    const body = this.pcTab === 'campaign' ? campBody : this.pcTab === 'order' ? `
+    const body = this.pcTab === 'sales' ? '' : this.pcTab === 'campaign' ? campBody : this.pcTab === 'order' ? `
       <div class="sim-prod-grid">
         ${SIM_PRODUCTS.map(p => {
           const st = this.state.stock[p.id] ?? 0;
           const inCart = this.cart[p.id] ?? 0;
-          const boxPrice = p.boxQty * p.cost;
+          const wt = this.salesNow();
+          const boxPrice = wt.wholesale ? roundHalf(p.boxQty * p.cost * (1 - wt.wholesale / 100)) : p.boxQty * p.cost;
           return `<div class="sim-prod">
-            <div class="sim-prod-top"><span class="sim-ico" style="background:${p.color}22;color:${p.color}">${p.icon}</span><div><b>${p.name}</b><small>${p.zone} · Stok: ${st}/${p.maxStock}</small></div></div>
-            <div class="sim-prod-mid"><span>${p.boxQty}’li koli · ₺${p.cost}/ad</span><b>${fmtTL(boxPrice)}</b></div>
+            <div class="sim-prod-top"><span class="sim-ico" style="background:${p.color}22;color:${p.color}">${p.icon}</span><div><b>${p.name}</b><small>${p.zone} · Stok: ${st}/${p.maxStock + wt.capacity}</small></div></div>
+            <div class="sim-prod-mid"><span>${p.boxQty}’li koli · ₺${wt.wholesale ? r2(boxPrice / p.boxQty) : p.cost}/ad</span><b>${fmtTL(boxPrice)}</b></div>
             <div class="sim-prod-act">
               ${inCart > 0 ? `<button data-dec="${p.id}">−</button><span>${inCart}</span><button data-inc="${p.id}">+</button>` : `<button class="sim-add" data-inc="${p.id}">+ Sepete Ekle</button>`}
             </div>
@@ -751,6 +782,7 @@ export class SupermarketSim {
           <div class="sim-tabs">
             <button class="${this.pcTab === 'order' ? 'on' : ''}" data-tab="order">📦 Market</button>
             <button class="${this.pcTab === 'campaign' ? 'on' : ''}" data-tab="campaign">📣 Kampanya</button>
+            <button class="${this.pcTab === 'sales' ? 'on' : ''}" data-tab="sales">🛍️ Satış Yöntemleri</button>
             <button class="${this.pcTab === 'manage' ? 'on' : ''}" data-tab="manage">📊 Yönetim</button>
           </div>
           <button id="simPcClose">✕</button>
@@ -770,6 +802,14 @@ export class SupermarketSim {
     this.pcEl.querySelector('#simPcEndDay')?.addEventListener('click', () => this.openDaySummary());
     this.pcEl.querySelectorAll('button[data-camp]').forEach(b => b.addEventListener('click', () => this.startCampaign((b as HTMLElement).dataset.camp!)));
     this.pcEl.querySelector('#simCampStop')?.addEventListener('click', () => this.stopCampaign());
+    if (this.pcTab === 'sales') this.mountSalesUI();
+    else if (this.pcTab === 'campaign') {
+      const b = document.createElement('button');
+      b.className = 'sim-sec';
+      b.textContent = '🛍️ Daha fazla yol: ' + Sales.SALES_METHODS.length + ' Satış Yöntemini Gör';
+      b.addEventListener('click', () => { this.pcTab = 'sales'; this.renderPc(); });
+      this.pcEl.querySelector('.sim-pc-body')!.appendChild(b);
+    }
   }
 
   private pickupBox(box: DeliveryBox) {
@@ -806,8 +846,9 @@ export class SupermarketSim {
     if (!this.carried || this.carried.productId !== productId) return false;
     const p = SIM_PRODUCTS.find(x => x.id === productId)!;
     const cur = this.state.stock[productId] ?? 0;
-    const room = p.maxStock - cur;
-    if (room <= 0) { this.deps.toast('Raf dolu (' + cur + '/' + p.maxStock + ')!', 1600); return false; }
+    const maxStock = p.maxStock + this.salesNow().capacity;
+    const room = maxStock - cur;
+    if (room <= 0) { this.deps.toast('Raf dolu (' + cur + '/' + maxStock + ')!', 1600); return false; }
     const add = Math.min(room, this.carried.qty);
     this.state.stock[productId] = cur + add;
     this.carried.qty -= add;
@@ -844,7 +885,8 @@ export class SupermarketSim {
     const cur = this.state.prices[p.id] ?? p.market;
     const profit = cur - p.cost;
     const ratio = cur / p.market;
-    const tag = ratio <= 1.15 ? '✅ Uygun Fiyat' : ratio <= 1.3 ? '⚠️ Biraz Pahalı' : '❌ Çok Pahalı (Müşteri almaz)';
+    const tol = this.salesNow().tolerance / 100;
+    const tag = ratio <= 1.15 + tol ? '✅ Uygun Fiyat' : ratio <= 1.3 + tol ? '⚠️ Biraz Pahalı' : '❌ Çok Pahalı (Müşteri almaz)';
     this.priceEl.innerHTML = `
       <div class="sim-card sim-price-card">
         <div class="sim-head sim-os-head"><b>🏷️ Fiyat Belirle · ${p.icon} ${p.name}</b><button id="simPrClose">✕</button></div>
@@ -875,6 +917,186 @@ export class SupermarketSim {
       this.deps.toast('🏷️ ' + p.name + ' fiyatı: ' + fmtTL(this.state.prices[p.id]), 1800);
       this.closeAllModals();
     });
+  }
+
+
+  salesContext(id = this.nextCustId): Sales.SalesContext {
+    return {
+      id, customers: this.customers.filter(c => c.state !== 'leave').length,
+      queue: this.customers.filter(c => c.state === 'queue' || c.state === 'toQueue').length,
+      clockMin: this.state.clockMin, day: this.state.day, stock: this.state.stock,
+    };
+  }
+
+  salesNow(id = this.nextCustId): Sales.SalesTotal {
+    const s = this.state.sales;
+    if (!s) return Sales.EMPTY_SALES;
+    const c = this.salesContext(id);
+    let key = '';
+    for (const m of Sales.enabledMethods(s)) key += m.id + (Sales.conditionMet(m.when, c) ? '+,' : '-,');
+    let t = this.salesCache.get(key);
+    if (!t) {
+      if (this.salesCache.size >= 32) this.salesCache.clear();
+      t = Sales.computeSales(s, c);
+      this.salesCache.set(key, t);
+    }
+    return t;
+  }
+
+  private prepareSalesCheckout(c: SimCustomer) {
+    if (!c.sales || c.salesSaved !== undefined) return;
+    c.salesSaved = Sales.applyCheckoutRules(c.basket, c.sales, this.state.sales?.served ?? 0);
+    for (let i = 0; i < Math.min(c.sales.scan, c.basket.length); i++) c.basket[i].scanned = true;
+  }
+
+  buySalesMethod(id: string): boolean {
+    const s = this.state.sales ?? Sales.normalizeSales(undefined);
+    const err = Sales.purchaseError(s, id, this.state.level, this.state.balance);
+    if (err) {
+      this.deps.audio.play('error');
+      this.deps.toast('⚠️ ' + err, 2200);
+      return false;
+    }
+    const m = Sales.salesMethod(id)!;
+    this.state.balance = roundHalf(this.state.balance - m.cost);
+    this.state.stats.spent = roundHalf(this.state.stats.spent + m.cost);
+    this.state.campaignSpent = roundHalf((this.state.campaignSpent ?? 0) + m.cost);
+    this.state.netProfit = r2((this.state.netProfit ?? 0) - m.cost);
+    s.active[id] = { remaining: m.duration };
+    s.spent = r2(s.spent + m.cost);
+    this.state.sales = s;
+    this.deps.onEarn?.(this.state.totalEarned);
+    this.afterSalesChange();
+    this.deps.audio.play('done');
+    this.deps.toast(m.icon + ' ' + m.name + ' başladı! ' + Sales.describeEffects(m.effect).join(' · '), 3000);
+    return true;
+  }
+
+  changeSalesMethod(id: string): boolean {
+    const s = this.state.sales, m = Sales.salesMethod(id);
+    if (!s || !m || !s.active[id]) return false;
+    const v = s.active[id];
+    if (m.duration > 0) {
+      delete s.active[id];
+    } else if (v.paused) {
+      const err = Sales.enabledMethods(s).length >= Sales.MAX_ACTIVE_METHODS
+        ? 'Aynı anda en fazla ' + Sales.MAX_ACTIVE_METHODS + ' yöntem çalışabilir.'
+        : Sales.conflictWith(id, s) ? Sales.conflictWith(id, s)!.name + ' ile birlikte kullanılamaz.' : '';
+      if (err) { this.deps.toast('⚠️ ' + err, 2200); return false; }
+      delete v.paused;
+    } else {
+      v.paused = true;
+    }
+    this.afterSalesChange();
+    this.deps.audio.play('click');
+    return true;
+  }
+
+  private afterSalesChange() {
+    this.salesCache.clear();
+    this.salesUI.confirm = '';
+    if (this.state.sales && Sales.computeSales(this.state.sales, this.salesContext()).traffic > 0) this.spawnT = Math.min(this.spawnT, 1.5);
+    this.saveState();
+    this.renderHud();
+    this.refreshSalesSign();
+    if (this.pcOpen && this.pcTab === 'sales') {
+      const top = this.pcEl.querySelector('.sim-pc-body')?.scrollTop ?? 0;
+      this.renderPc();
+      this.pcEl.querySelector('.sim-pc-body')!.scrollTop = top;
+    }
+  }
+
+  private mountSalesUI() {
+    renderSalesUI(this.pcEl.querySelector('.sim-pc-body') as HTMLElement, {
+      getState: () => ({
+        balance: this.state.balance, level: this.state.level,
+        sales: this.state.sales ?? Sales.normalizeSales(undefined),
+        context: this.salesContext(), total: this.salesNow(),
+      }),
+      ui: this.salesUI,
+      buy: id => { this.buySalesMethod(id); },
+      change: id => { this.changeSalesMethod(id); },
+    });
+  }
+
+  salesSignsInfo() { return { visible: !!this.salesSign?.visible, text: this.salesSignKey }; }
+
+  private refreshSalesSign() {
+    const list = Sales.enabledMethods(this.state.sales);
+    const key = list.map(m => m.id).join(',');
+    if (key === this.salesSignKey) return;
+    this.salesSignKey = key;
+    if (!list.length) {
+      if (this.salesSign) this.salesSign.visible = false;
+      return;
+    }
+    const tex = this.makeCanvasTex(512, 160, (g, w, h) => {
+      g.fillStyle = list.some(m => m.cat === 'season') ? '#9d174d' : list.some(m => m.cat === 'ambience') ? '#166534' : '#1e40af';
+      g.fillRect(0, 0, w, h);
+      g.strokeStyle = '#fde047'; g.lineWidth = 8; g.strokeRect(4, 4, w - 8, h - 8);
+      g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillStyle = '#fff'; g.font = '52px system-ui';
+      g.fillText(list.map(m => m.icon).join(' '), w / 2, 52);
+      g.font = '800 30px system-ui';
+      const title = list.length === 1 ? list[0].name : list[0].name + ' +' + (list.length - 1);
+      g.fillText(title, w / 2, 113, w - 28);
+    });
+    if (!this.salesSign) {
+      this.salesSign = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true }));
+      this.salesSign.position.set(-1.5, 2.8, 9.0);
+      this.salesSign.scale.set(3.2, 1, 1);
+      this.deps.world.interiorGroup.add(this.salesSign);
+    } else {
+      const mat = this.salesSign.material;
+      mat.map?.dispose(); mat.map = tex; mat.needsUpdate = true;
+    }
+    this.salesSign.visible = true;
+  }
+
+  private updateSales(dt: number) {
+    if (!this.state.sales) return;
+    if (this.state.open && this.state.clockMin < 1260) {
+      const ended = Sales.tickSales(this.state.sales, dt);
+      if (ended.length) {
+        this.salesCache.clear();
+        this.deps.toast('⌛ Satış yöntemi sona erdi: ' + ended.map(m => m.name).join(', '), 2800);
+        this.saveState();
+        this.refreshSalesSign();
+        this.renderHud();
+        if (this.pcOpen && this.pcTab === 'sales') {
+          // Arama alanına yazarken odağı koru.
+          const active = document.activeElement as HTMLElement | null;
+          if (!active || active.id !== 'salesSearch') this.renderPc();
+        }
+      }
+      const timed = Sales.enabledMethods(this.state.sales).some(m => m.duration > 0);
+      if (timed) {
+        this.salesSaveTick += dt;
+        if (this.salesSaveTick >= 60) { this.salesSaveTick = 0; this.saveState(); }
+      }
+    }
+    this.salesTick += dt;
+    if (this.salesTick >= 1) {
+      this.salesTick = 0;
+      this.refreshSalesSign();
+      if (this.pcOpen && this.pcTab === 'sales') {
+        this.pcEl.querySelectorAll<HTMLElement>('[data-sales-time]').forEach(el => {
+          const id = el.dataset.salesTime!, m = Sales.salesMethod(id), v = this.state.sales?.active[id];
+          if (m && v) el.textContent = Sales.remainingText(m, v);
+        });
+      }
+    }
+    const list = Sales.enabledMethods(this.state.sales);
+    const calm = list.some(m => m.id === 'ambience-calm');
+    const upbeat = list.some(m => m.id === 'ambience-upbeat');
+    if ((calm || upbeat) && this.state.open && !this.deps.audio.radioOn && this.deps.getZone() !== 'out') {
+      this.salesMusicTick += dt;
+      if (this.salesMusicTick >= (upbeat ? .7 : 1.4)) {
+        this.salesMusicTick = 0;
+        const notes = upbeat ? [392, 494, 523, 587, 659, 587, 523, 494] : [262, 330, 392, 330, 294, 349, 440, 330];
+        this.deps.audio.storeNote(notes[this.salesMusicNote++ % notes.length], upbeat);
+      }
+    }
   }
 
   spawnCustomerNow(): SimCustomer | null {
@@ -912,14 +1134,17 @@ export class SupermarketSim {
 
     const extra = this.activeCampaign ? this.activeCampaign.def.extraItems : 0;
     const count = Math.min(stocked.length, 1 + (id % 3) + extra);
-    const targets: string[] = [];
-    for (let i = 0; i < count; i++) {
+    let targets: string[] = [];
+    const sales = Sales.enabledMethods(this.state.sales).length ? this.salesNow(id) : undefined;
+    if (sales) targets = Sales.chooseTargets(stocked.map(p => p.id), id, extra, sales);
+    else for (let i = 0; i < count; i++) {
       const pick = stocked[(id + i * 3) % stocked.length];
       if (!targets.includes(pick.id)) targets.push(pick.id);
     }
     const cust: SimCustomer = {
       id, name, gender, variant, av, x: sx, z: sz, state: 'browse', targets, targetIdx: 0, waitT: 0,
       basket: [], payMethod: id % 2 === 0 ? 'card' : 'cash', cashGiven: 0, bagMesh: bag, exitX: sx,
+      ...(sales ? { sales } : {}),
     };
     this.customers.push(cust);
     return cust;
@@ -936,8 +1161,13 @@ export class SupermarketSim {
   private updateCustomers(dt: number) {
     if (this.state.open && this.state.clockMin < 1260) {
       this.spawnT -= dt;
-      const maxC = this.activeCampaign ? this.activeCampaign.def.maxCust : 4;
-      const mult = this.activeCampaign ? this.activeCampaign.def.spawnMult : 1;
+      let maxC = this.activeCampaign ? this.activeCampaign.def.maxCust : 4;
+      let mult = this.activeCampaign ? this.activeCampaign.def.spawnMult : 1;
+      if (Sales.enabledMethods(this.state.sales).length) {
+        const t = this.salesNow();
+        if (t.traffic > 0) maxC = Math.max(maxC, Math.min(Sales.MAX_SALES_CUSTOMERS, maxC + Math.ceil(t.traffic / 35)));
+        mult = Math.min(3.5, mult * (1 + t.traffic / 100));
+      }
       if (this.spawnT <= 0 && this.customers.length < maxC) {
         this.spawnCustomerNow();
         this.spawnT = (6.5 + Math.random() * 3.5) / mult;
@@ -954,18 +1184,34 @@ export class SupermarketSim {
         tx = prod.pos.x; tz = prod.pos.z;
         const d = Math.hypot(tx - c.x, tz - c.z);
         if (d < 0.75) {
-          c.waitT += dt;
+          c.waitT += dt * (c.sales ? 1 + c.sales.browse / 100 : 1);
           if (c.waitT > 0.9) {
             c.waitT = 0;
             const st = this.state.stock[pid] ?? 0;
-            const ep = this.effectivePrice(pid);
+            const ep = this.effectivePrice(pid, c);
             const pr = ep.price;
+            if (st <= 0 && c.sales?.substitute && Sales.salesRandom(c.id, 80 + c.targetIdx) * 100 < c.sales.substitute) {
+              const alt = SIM_PRODUCTS.filter(p => (this.state.stock[p.id] ?? 0) > 0 && !c.targets.includes(p.id))
+                .sort((a, b) => Math.hypot(a.pos.x - c.x, a.pos.z - c.z) - Math.hypot(b.pos.x - c.x, b.pos.z - c.z))[0];
+              if (alt) {
+                c.targets.push(alt.id);
+                c.av.showEmote('🔄');
+              }
+            }
             if (st > 0) {
-              if (pr > prod.market * 1.3) {
+              let choice: 'buy' | 'skip' | 'reject';
+              if (c.sales) {
+                const tol = c.sales.tolerance / 100;
+                const needsRoll = pr <= prod.market * (1.3 + tol) + .0001 && !(ep.discountPct > 0 || pr <= prod.market * (1.15 + tol) + .0001);
+                choice = Sales.decision(pr, prod.market, ep.discountPct > 0, c.sales, needsRoll ? Math.random() : 0);
+              } else {
+                choice = pr > prod.market * 1.3 ? 'reject' : (ep.discountPct > 0 || pr <= prod.market * 1.15 || Math.random() < 0.65) ? 'buy' : 'skip';
+              }
+              if (choice === 'reject') {
                 c.av.showEmote('😡');
                 this.deps.toast('💬 Müşteri: "' + prod.name + ' çok pahalı!"', 2000);
-              } else if (ep.discountPct > 0 || pr <= prod.market * 1.15 || Math.random() < 0.65) {
-                const take = Math.min(st, 1 + (c.id % 2) + (ep.discountPct > 0 ? 1 : 0));
+              } else if (choice === 'buy') {
+                const take = Math.min(st, c.sales ? Sales.unitsFor(pid, c.id, ep.discountPct > 0, c.sales) : 1 + (c.id % 2) + (ep.discountPct > 0 ? 1 : 0));
                 this.state.stock[pid] = st - take;
                 for (let k = 0; k < take; k++) {
                   c.basket.push({ productId: pid, name: prod.name, icon: prod.icon, price: pr, scanned: false, discountPct: ep.discountPct });
@@ -976,6 +1222,7 @@ export class SupermarketSim {
             c.targetIdx++;
             if (c.targetIdx >= c.targets.length) {
               if (c.basket.length > 0) {
+                this.prepareSalesCheckout(c);
                 const tot = c.basket.reduce((s, it) => s + it.price, 0);
                 const bills = [20, 50, 100, 200, 300, 400, 500];
                 c.cashGiven = bills.find(b => b >= tot) ?? Math.ceil(tot / 50) * 50;
@@ -1007,6 +1254,7 @@ export class SupermarketSim {
           continue;
         }
       }
+      if (c.sales) spd *= 1 + c.sales.speed / 100;
       const dx = tx - c.x, dz = tz - c.z, d = Math.hypot(dx, dz);
       if (d > 0.05) {
         const step = Math.min(d, spd * dt);
@@ -1080,16 +1328,32 @@ export class SupermarketSim {
   }
 
   private finishCheckout(c: SimCustomer, total: number) {
+    const t = c.sales;
+    const tip = t ? Math.max(0, roundHalf(t.tip + total * t.tipPct / 100)) : 0;
+    const fee = t ? Math.min(r2(this.state.balance + total + tip), t.perCustomer) : 0;
+    const extraFee = Math.max(0, fee);
     this.state.balance = roundHalf(this.state.balance + total);
     this.state.stats.sales = roundHalf(this.state.stats.sales + total);
     this.state.totalEarned = roundHalf((this.state.totalEarned ?? 0) + total);
     let cp = 0;
     for (const it of c.basket) { const prod = SIM_PRODUCTS.find(p => p.id === it.productId); cp += it.price - (prod?.cost ?? 0); }
     this.state.netProfit = r2((this.state.netProfit ?? 0) + cp);
+    if (t) {
+      this.state.balance = roundHalf(this.state.balance + tip - extraFee);
+      this.state.stats.sales = roundHalf(this.state.stats.sales + tip);
+      this.state.stats.spent = roundHalf(this.state.stats.spent + extraFee);
+      this.state.totalEarned = roundHalf(this.state.totalEarned + tip);
+      this.state.netProfit = r2(this.state.netProfit + tip - extraFee);
+    }
+    if (this.state.sales) this.state.sales.served++;
     this.state.itemsSold = (this.state.itemsSold ?? 0) + c.basket.length;
     this.state.stats.customers++;
     this.deps.onEarn?.(this.state.totalEarned);
-    this.addStoreXp(20);
+    const xp = 20 + (t?.xp ?? 0);
+    this.addStoreXp(xp);
+    if (t && Sales.enabledMethods(this.state.sales).some(m => m.id === 'service-bags')) {
+      (c.bagMesh.material as THREE.MeshStandardMaterial).color.set('#22c55e');
+    }
     c.bagMesh.visible = true;
     c.state = 'leave';
     c.av.showEmote('😊');
@@ -1098,7 +1362,7 @@ export class SupermarketSim {
     this.renderHud();
     this.deps.audio.play('done');
     this.deps.confetti(18);
-    this.deps.toast('✅ Ödeme alındı: +' + fmtTL(total) + ' (+20 XP)', 2400, true);
+    this.deps.toast('✅ Ödeme alındı: +' + fmtTL(total) + (tip ? ' · Bahşiş +' + fmtTL(tip) : '') + (extraFee ? ' · Hizmet -' + fmtTL(extraFee) : '') + ' (+' + xp + ' XP)', 2400, true);
   }
 
   private renderCheckout() {
@@ -1141,9 +1405,9 @@ export class SupermarketSim {
         <div class="sim-head sim-os-head"><b>🧾 Kasa · ${c.name} (${c.payMethod === 'card' ? '💳 Kart' : '💵 Nakit'})</b><button id="simCsClose">✕</button></div>
         <div class="sim-cs-body">
           <div class="sim-basket">
-            <div class="sim-bhead"><span>Sepetteki Ürünler</span><b>Okutulan: ${fmtTL(scannedTot)}</b></div>
+            <div class="sim-bhead"><span>Sepetteki Ürünler${c.salesSaved ? ' · Kasa indirimi ' + fmtTL(c.salesSaved) : ''}</span><b>Okutulan: ${fmtTL(scannedTot)}</b></div>
             <div class="sim-blist">
-              ${c.basket.map((it, idx) => `<button class="sim-bitem ${it.scanned ? 'done' : ''}" data-sc="${idx}"><span>${it.icon} ${it.name}${it.discountPct ? ' <em class="sim-disc">🔥 -%' + it.discountPct + '</em>' : ''}</span><b>${fmtTL(it.price)} ${it.scanned ? '✓' : '· Okut'}</b></button>`).join('')}
+              ${c.basket.map((it, idx) => `<button class="sim-bitem ${it.scanned ? 'done' : ''}" data-sc="${idx}"><span>${it.icon} ${it.name}${it.discountPct ? ' <em class="sim-disc">' + (it.discountPct > 0 ? '🔥 -%' + it.discountPct : '✨ +%' + (-it.discountPct)) + '</em>' : ''}</span><b>${fmtTL(it.price)} ${it.scanned ? '✓' : '· Okut'}</b></button>`).join('')}
             </div>
           </div>
           <div class="sim-paybox">${payPanel}</div>
@@ -1284,6 +1548,7 @@ export class SupermarketSim {
         this.renderHud();
       }
     }
+    this.updateSales(dt);
     this.updateCustomers(dt);
   }
 
@@ -1312,6 +1577,7 @@ export class SupermarketSim {
           { productId: p.id, name: p.name, icon: p.icon, price: this.effectivePrice(p.id).price, scanned: false, discountPct: this.effectivePrice(p.id).discountPct },
           { productId: 'sut', name: 'Süt 1L', icon: '🥛', price: this.effectivePrice('sut').price, scanned: false, discountPct: this.effectivePrice('sut').discountPct },
         ];
+        this.prepareSalesCheckout(c);
         c.payMethod = payMethod;
         const tot = roundHalf(c.basket.reduce((s, x) => s + x.price, 0));
         c.cashGiven = Math.ceil(tot / 50) * 50;
@@ -1330,6 +1596,7 @@ export class SupermarketSim {
       closeAllModals: () => this.closeAllModals(),
       startCampaign: (id: string) => this.startCampaign(id),
       stopCampaign: () => this.stopCampaign(),
+      ...(QA_MODE ? { qaSim: this, qaSales: Sales, qaProducts: SIM_PRODUCTS } : {}),
       getActiveCampaign: () => this.activeCampaign ? { id: this.activeCampaign.def.id, name: this.activeCampaign.def.name, signsVis: this.campaignSignsGroup.visible } : null,
       openLeaderboard: () => this.openLeaderboard(),
       getLeaderboard: () => this.deps.getLeaderboard ? this.deps.getLeaderboard() : [],

@@ -582,3 +582,50 @@ body.mobile.landscape #ticker{bottom:calc(70px + var(--sab, 0px));left:calc(130p
  .gate .cc-login-btn{width:65%}
  .gate #loginLeader{width:32%;margin-left:1%}
 }
+
+/* Satış Yöntemleri */
+#simPcModal .sim-os-head { flex-wrap: wrap; }
+#simPcModal .sim-tabs { flex-wrap: wrap; }
+.sales-wrap { display: flex; flex-direction: column; gap: 9px; font-size: 13px; }
+.sales-active { background: #ecfdf5; border: 1px solid #a7f3d0; border-radius: 10px; padding: 9px; display: flex; flex-direction: column; gap: 6px; }
+.sales-active small, .sales-help { color: #475569; }
+.sales-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+.sales-chip { background: #fff; border: 1px solid #86efac; border-radius: 8px; padding: 4px 7px; font-size: 12px; font-weight: 700; }
+.sales-chip.waiting { background: #fefce8; border-color: #fde047; }
+.sales-wrap summary { cursor: pointer; font-weight: 700; }
+.sales-help p, .sales-active p { margin: 6px 0; line-height: 1.4; }
+.sales-help ul { margin: 4px 0; padding-left: 20px; }
+#salesSearch { box-sizing: border-box; width: 100%; padding: 10px 12px; border: 1px solid #94a3b8; border-radius: 9px; font-size: 16px; background: #fff; color: #0f172a; }
+.sales-filters { display: flex; flex-wrap: wrap; gap: 5px; }
+.sales-filters button { border: 1px solid #cbd5e1; border-radius: 20px; padding: 7px 10px; background: #fff; color: #1e293b; font-size: 12px; font-weight: 700; cursor: pointer; white-space: nowrap; }
+.sales-filters button.on { background: #1d4ed8; border-color: #1d4ed8; color: #fff; }
+.sales-count { color: #64748b; font-size: 11px; }
+.sales-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.sales-card { display: flex; flex-direction: column; gap: 7px; background: #fff; border: 1px solid #dbeafe; border-radius: 10px; padding: 10px; min-width: 0; }
+.sales-card.on { border-color: #16a34a; background: #f0fdf4; }
+.sales-card.locked { background: #f1f5f9; }
+.sales-title { display: flex; gap: 8px; align-items: center; }
+.sales-title b { display: block; font-size: 14px; line-height: 1.25; }
+.sales-title small { color: #64748b; font-size: 11px; }
+.sales-icon { font-size: 24px; flex: none; }
+.sales-effect { margin: 0; line-height: 1.45; flex: 1; }
+.sales-meta { display: flex; flex-wrap: wrap; gap: 4px 10px; color: #334155; font-size: 11px; }
+.sales-syn { color: #6d28d9; font-size: 11px; }
+.sales-status { color: #15803d; font-weight: 700; }
+.sales-error { color: #b45309; font-size: 11px; }
+.sales-card > button { width: 100%; min-height: 38px; }
+.sales-empty { grid-column: 1 / -1; text-align: center; padding: 20px; }
+@media (max-width: 600px) {
+  #simPcModal { padding: 4px; }
+  #simPcModal .sim-pc-card { width: 100%; max-height: calc(100dvh - 8px); box-sizing: border-box; }
+  #simPcModal .sim-os-head { padding: 7px 9px; gap: 6px; }
+  #simPcModal .sim-os-head > div:first-child { flex: 1; min-width: 0; }
+  #simPcModal .sim-os-head small { display: block; margin: 2px 0 0; font-size: 11px; }
+  #simPcModal #simPcClose { order: 1; min-width: 36px; min-height: 34px; }
+  #simPcModal .sim-tabs { order: 2; width: 100%; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
+  #simPcModal .sim-tabs button { padding: 6px 3px; font-size: 11px; line-height: 1.2; min-height: 38px; }
+  .sales-grid { grid-template-columns: minmax(0, 1fr); }
+  .sales-filters { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 4px; }
+  .sales-filters button { flex: none; min-height: 36px; }
+  #simPcModal .sim-pc-body.sales-host { padding: 8px; }
+}
