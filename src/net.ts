@@ -1,14 +1,13 @@
 import type { CharConfig } from './charConfig';
 import { createClient, type SupabaseClient, type RealtimeChannel } from '@supabase/supabase-js';
-import { type PlayerData, rankOf, today, colorFor } from './data';
+import { type PlayerData, blankPlayer, rankOf, today, colorFor } from './data';
 
 export interface PosMsg { id: string; x: number; y: number; z: number; ry: number; s: number; w: number; t: string }
 export interface PresenceMeta { id: string; name: string; rank: string; color: string; points: number; at: number; char?: CharConfig; marketEarned?: number; marketSeason?: number; marketProfit?: number; marketDay?: number; marketSold?: number }
-/** ?qa=1: otomatik testler Supabase players tablosuna yazmaz */
-export const QA_MODE = (() => { try { return new URLSearchParams(location.search).get('qa') === '1'; } catch { return false; } })();
-const SUPABASE_URL = 'https://qokjbyhtsyhbhtxlshaz.supabase.co';
-const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InFva2pieWh0c3loYmh0eGxzaGF6Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTg0NTY4NTIsImV4cCI6MjExNDAzMjg1Mn0.07aBs_bjkJaISxSUoBxy7DhjPbMWd_4Lm1TJr_fbKe8';
-const TABLE = 'pehlivan_market_players';
+import { QA_MODE, API_URL, API_KEY, accounts, SEASON, type BoardRow } from './accounts';
+export { QA_MODE };
+const SUPABASE_URL = API_URL;
+const SUPABASE_ANON_KEY = API_KEY;
 export type NetMode = 'offline' | 'online';
 export type ConnState = 'connecting' | 'connected' | 'disconnected' | 'offline';
 export interface NetHandlers {
@@ -29,9 +28,10 @@ interface Row {
   active: string[] | null; progress: Record<string, { s: number; t: number }> | null; log: PlayerData['log'] | null; day: string | null; day_done: number | null;
   pos_x: number | null; pos_y: number | null; pos_z: number | null; rot_y: number | null; color: string | null; updated_at: string | null; owner_id?: string | null;
 }
-const LS_PLAYERS = 'pm3_players';
-export function localPlayers(): Record<string, PlayerData> { try { return JSON.parse(localStorage.getItem(LS_PLAYERS) || '{}'); } catch { return {}; } }
-function saveLocal(p: PlayerData) { const all = localPlayers(); all[p.id] = p; try { localStorage.setItem(LS_PLAYERS, JSON.stringify(all)); } catch { /* dolu */ } }
+const LS_PLAYERS = QA_MODE ? 'pm_qa_s3_players' : 'pm_s3_players';
+const playerStore = () => QA_MODE ? sessionStorage : localStorage;
+export function localPlayers(): Record<string, PlayerData> { try { return JSON.parse(playerStore().getItem(LS_PLAYERS) || '{}'); } catch { return {}; } }
+function saveLocal(p: PlayerData) { const all: Record<string, PlayerData> = { [p.id]: p }; try { playerStore().setItem(LS_PLAYERS, JSON.stringify(all)); } catch { /* dolu */ } }
 
 export function fromRow(r: Row): PlayerData {
   return {
@@ -84,25 +84,18 @@ export class Net {
   async start() {
     await this.stop();
     // Bağlantı: aile-oyun projesi (aşağıdaki sabitler; GitHub secret'ları eski projeyi gösterdiği için ortam değişkeni kullanılmaz)
-    try { localStorage.removeItem('pm3_supabase'); } catch { /* eski tarayıcı ayarı */ }
     const url = SUPABASE_URL, key = SUPABASE_ANON_KEY;
-    if (!url || !key) return this.startOffline('Çevrimdışı mod — sunucu ayarlanmadı (aynı tarayıcıdaki sekmeler birbirini görür)');
     try {
       this.setConn('connecting');
       this.h.status('Sunucuya bağlanılıyor…', 'offline');
-      this.sb = createClient(url, key, { auth: { persistSession: true, storageKey: 'pm3-auth' }, realtime: { params: { eventsPerSecond: 30 } } });
-      const { data: s } = await this.sb.auth.getSession();
-      this.uid = s.session?.user.id ?? null;
-      // aile-oyun'da anonim giriş kapalı olduğundan signInAnonymously çağrılmaz (422 konsol hatası üretirdi)
-      // aile-oyun'da anonim giriş kapalı: anon rolü RLS ile kendi tablosuna yazabilir
+      this.sb = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false }, realtime: { params: { eventsPerSecond: 30 } } });
       this.canWrite = true;
-      const { data, error } = await this.sb.from(TABLE).select('*').order('points', { ascending: false }).limit(300);
-      if (error) throw error;
+      const rows = await this.refresh();
       this.mode = 'online';
-      const rows = (data as Row[]).map(fromRow); this.h.rows(rows);
+      this.h.rows(rows);
       this.openChannel();
       this.armLifecycle();
-      this.h.status('Sunucuya bağlanıldı · ' + rows.length + ' kayıtlı oyuncu', 'online');
+      this.h.status('Bağlandı · ' + rows.length + ' kayıtlı oyuncu', 'online');
     } catch (e) {
       console.warn('[net] bağlantı hatası', e);
       await this.stop();
@@ -121,15 +114,14 @@ export class Net {
     if (this.ch) { const old = this.ch; this.ch = null; void this.sb.removeChannel(old).catch(() => undefined); }
     this.joined = false; this.known.clear();
     this.setConn('connecting');
-    const ch = this.sb.channel('pehlivan-market-world', { config: { broadcast: { self: false, ack: false }, presence: { key: 'p-' + Math.random().toString(36).slice(2, 10) } } });
+    const ch = this.sb.channel('pehlivan-market-world-s3', { config: { broadcast: { self: false, ack: false }, presence: { key: 'p-' + Math.random().toString(36).slice(2, 10) } } });
     this.ch = ch;
     ch
       .on('broadcast', { event: 'pos' }, ({ payload }) => { if (gen === this.gen) this.h.pos(payload as PosMsg); })
       .on('broadcast', { event: 'emote' }, ({ payload }) => { if (gen === this.gen) this.h.emote((payload as { id: string }).id, (payload as { e: string }).e); })
       .on('broadcast', { event: 'ev' }, ({ payload }) => { if (gen === this.gen) { const p = payload as { k: string; d: Record<string, unknown> }; this.h.ev(p.k, p.d); } })
       .on('presence', { event: 'sync' }, () => { if (gen === this.gen) this.emitPresence(); })
-      .on('postgres_changes', { event: '*', schema: 'public', table: TABLE }, (pl) => { const r = pl.new as Row; if (gen === this.gen && r && r.id) this.h.row(fromRow(r)); })
-      .subscribe((st, err) => {
+            .subscribe((st, err) => {
         if (gen !== this.gen) return;
         if (st === 'SUBSCRIBED') {
           this.joined = true; this.retry = 0; this.setConn('connected');
@@ -178,7 +170,7 @@ export class Net {
     this.mode = 'offline'; this.canWrite = true; this.setConn('offline');
     this.h.rows(Object.values(localPlayers()));
     if ('BroadcastChannel' in window) {
-      this.bc = new BroadcastChannel('pehlivan-market-local');
+      this.bc = new BroadcastChannel('pehlivan-market-local-s3');
       this.bc.onmessage = (ev) => {
         const m = ev.data as { k: string; d: unknown };
         if (m.k === 'pos') this.h.pos(m.d as PosMsg);
@@ -212,13 +204,15 @@ export class Net {
     for (const id of ids) if (!this.known.has(id) && id !== this.meta?.id) this.h.peerJoined(id);
     this.known = ids;
   }
-  /** Bu isim başka bir cihaza (anonim kullanıcıya) mı ait? */
-  async loadPlayer(id: string): Promise<{ row: PlayerData | null; foreign: boolean }> {
-    if (this.mode === 'online' && this.sb) {
-      const { data, error } = await this.sb.from(TABLE).select('*').eq('id', id).maybeSingle();
-      if (!error && data) { const r = data as Row; return { row: fromRow(r), foreign: !!(r.owner_id && this.uid && r.owner_id !== this.uid) }; }
-    }
-    return { row: localPlayers()[id] ?? null, foreign: false };
+  private async refresh(): Promise<PlayerData[]> {
+    const rows = await accounts.board();
+    return rows.map(boardPlayer);
+  }
+  async refreshBoard() {
+    try {
+      const rows = await this.refresh();
+      this.h.rows(rows);
+    } catch { /* önceki tablo gösterilmeye devam eder */ }
   }
   async join(meta: PresenceMeta) {
     this.meta = meta;
@@ -243,17 +237,9 @@ export class Net {
     if (this.mode === 'online') { if (this.joined) void this.ch?.send({ type: 'broadcast', event: 'ev', payload: { k, d } }); }
     else this.bc?.postMessage({ k: 'ev', d: { k, d } });
   }
-  private lastErr = 0;
-  async save(p: PlayerData) {
+  async save(p: PlayerData, keepalive = false) {
     p.updatedAt = Date.now(); saveLocal(p);
-    if (QA_MODE) return true; // ?qa=1: test koşuları canlı oyuncu tablosuna yazmaz
-    if (this.mode === 'online' && this.sb && this.canWrite) {
-      const { error } = await this.sb.from(TABLE).upsert(toRow(p), { onConflict: 'id' });
-      if (error && Date.now() - this.lastErr > 15000) { this.lastErr = Date.now(); console.warn('[net] kayıt hatası', error.message); this.h.status('Kayıt hatası — tekrar denenecek', 'online'); }
-      return !error;
-    }
-    if (this.mode === 'offline') this.bc?.postMessage({ k: 'row', d: p });
-    return true;
+    return accounts.save(keepalive);
   }
   async leave() {
     clearTimeout(this.trackT); this.trackT = 0;
@@ -267,4 +253,10 @@ export class Net {
     if (this.bc) { this.bc.close(); this.bc = null; }
     clearInterval(this.hb); this.localPeers.clear();
   }
+}
+
+function boardPlayer(r: BoardRow): PlayerData {
+  const p = blankPlayer(r.name); p.id = r.id; p.points = r.points; p.color = r.color ?? colorFor(r.id);
+  p.taskCounts = { marketSeason: SEASON, marketProfit: Number(r.profit), marketEarned: Number(r.earned), marketDay: Number(r.day), marketSold: Number(r.sold) };
+  return p;
 }

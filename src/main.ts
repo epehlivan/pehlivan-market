@@ -9,7 +9,9 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { World, isInsideMarket, mat, FRONT_DOORS, APT_DOOR, APT_EXIT, APT_FLOOR_H, APT_TOP_Y, ROOF_BBQ, DEPO_Y, DEPO_STAIR, DEPO_ENTRY } from './world';
 import { Avatar, Npc } from './avatar';
 import { loadChars } from './chars';
-import { Net, localPlayers, type PosMsg, type PresenceMeta, type NetMode, type ConnState } from './net';
+import { accounts, QA_MODE, type AccountResult } from './accounts';
+import { saveCharConfig, normalizeChar } from './charConfig';
+import { Net, fromRow, toRow, type PosMsg, type PresenceMeta, type NetMode, type ConnState } from './net';
 import { Audio, Ambience } from './audio';
 import { Vehicle, VEH_NAMES, updateVehicleBeams, type VehKind } from './vehicles';
 import { missionFor, BADGES, type Mission, type Obj } from './missions';
@@ -23,7 +25,7 @@ import { CatQuest, VET } from './cat';
 import { NIGHT, updateTrafficLights } from './city';
 import { custOf, activeSlots, scoreToPoints, SCENARIOS, type Scenario } from './customers';
 import { cityMapCanvas } from './city';
-import { TASK_BY_ID, HELPS, HELP_COOLDOWN, RANKS, rankOf, keyOf, today, fmt, esc, blankPlayer, type PlayerData } from './data';
+import { TASK_BY_ID, HELPS, HELP_COOLDOWN, rankOf, keyOf, today, fmt, esc, type PlayerData } from './data';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
@@ -81,13 +83,13 @@ const hero = new Avatar({ shirt: '#f2f2f2', cap: '#c8202f' });
 hero.group.visible = false; scene.add(hero.group);
 const P = hero.group.position;
 let heroSpeed = 0, working: { id: string } | null = null, helpJob: { id: string; t: number } | null = null;
-const helpCd: Record<string, number> = JSON.parse(localStorage.getItem('pm3_help') || '{}');
+const helpCd: Record<string, number> = JSON.parse(localStorage.getItem((QA_MODE ? 'pm_qa_s3_help' : 'pm_s3_help')) || '{}');
 
 // ---------- Ağ ----------
 interface Peer { av: Avatar; buf: { at: number; x: number; z: number; ry: number; s: number; w: number }[]; meta?: PresenceMeta; last: number; task: string }
 const peers = new Map<string, Peer>();
 const net = new Net({
-  rows(rows) { players.clear(); for (const r of rows) players.set(r.id, r); renderAll(); renderKnown(); },
+  rows(rows) { players.clear(); for (const r of rows) players.set(r.id, r); if (me) players.set(me.id, me); renderAll(); },
   row(r) { if (me && r.id === me.id) return; players.set(r.id, r); syncPeers(); renderPanelSoon(); },
   pos(m) { onPos(m); },
   emote(id, e) { const p = peers.get(id); if (p) { p.av.showEmote(e); audio.play('emote'); } },
@@ -374,7 +376,7 @@ function enterVehicle(v: Vehicle) {
   if (vehBusy(v)) { toast((v.driverName || 'Başka biri') + ' bu aracı kullanıyor'); audio.play('error'); return; }
   driving = v; v.driver = me.id; v.lastBy = me.id; v.v = 0; working = null; hero.group.visible = false; document.body.classList.add('driving');
   plateFor(v, me.name); sendVeh(v, me.id); audio.play('door'); yaw = v.h + Math.PI; pitch = .32;
-  if (!localStorage.getItem('pm_tip_ped')) { localStorage.setItem('pm_tip_ped', '1'); setTimeout(() => toast('🚶 Mahallede çok yaya var — yavaş sür, korna (H) ile uyar. 3 yayaya çarparsan polis gelir!', 4800), 4800); }
+  if (!localStorage.getItem('pm_s3_tip_ped')) { localStorage.setItem('pm_s3_tip_ped', '1'); setTimeout(() => toast('🚶 Mahallede çok yaya var — yavaş sür, korna (H) ile uyar. 3 yayaya çarparsan polis gelir!', 4800), 4800); }
   toast('🚐 ' + VEH_NAMES[v.id] + (isTouch ? ' — ◀ ▶ direksiyon, GAZ / FREN' : ' — W/↑ gaz · S/↓ fren-geri · A/D direksiyon · Boşluk el freni · H korna · R radyo · E/F in'), 4500);
 }
 function exitVehicle(kicked = false) {
@@ -447,7 +449,7 @@ function policeTalk() {
 
 // ---------- Kızgın müşteriler ----------
 interface Cust { k: number; av: Avatar; sc: Scenario; name: string; x: number; z: number; t: number; leaving: number }
-const custs = new Map<number, Cust>(), custDone = new Set<number>(JSON.parse(localStorage.getItem('pm3_cust') || '[]') as number[]);
+const custs = new Map<number, Cust>(), custDone = new Set<number>(JSON.parse(localStorage.getItem((QA_MODE ? 'pm_qa_s3_cust' : 'pm_s3_cust')) || '[]') as number[]);
 const custClaim = new Map<number, { by: string; n: string; at: number }>();
 let talking: { c: Cust; step: number; total: number } | null = null;
 function syncCustomers() {
@@ -483,7 +485,7 @@ function endTalk(reply: string) {
   const pts = scoreToPoints(total), happy = pts >= 25, isMis = c.k < 0;
   const xp = Math.max(0, pts), tip = happy ? Math.round(pts / 3) : 0;
   me.taskCounts.cust = tc('cust') + 1; if (happy) me.taskCounts.happy = tc('happy') + 1;
-  if (!isMis) { custDone.add(c.k); localStorage.setItem('pm3_cust', JSON.stringify([...custDone].slice(-30))); net.sendEv('cust', { k: c.k, by: me.id, done: 1 }); }
+  if (!isMis) { custDone.add(c.k); localStorage.setItem((QA_MODE ? 'pm_qa_s3_cust' : 'pm_s3_cust'), JSON.stringify([...custDone].slice(-30))); net.sendEv('cust', { k: c.k, by: me.id, done: 1 }); }
   c.av.showEmote(happy ? '😊' : '😡'); c.av.setPlate(c.name, happy ? 'Mutlu ayrıldı' : 'Kızgın gitti', happy ? '#4cc38a' : '#ff6b6b'); c.leaving = 3;
   if (tip) addMoney(tip);
   floatText(happy ? '+' + xp + ' XP' : '😡', happy ? '#22a861' : '#c8202f'); audio.play(happy ? 'done' : 'error');
@@ -573,7 +575,20 @@ function cycleCam() {
 // ---------- Görev mantığı ----------
 function cur() { if (me && me.day !== today()) { me.day = today(); me.dayDone = 0; } return me; }
 let saveT = 0;
-function persist(now = false) { if (!me) return; me.pos = zone === 'depo' ? { x: DEPO_ENTRY.backX, y: 0, z: DEPO_ENTRY.backZ, ry: 0 } : (zone === 'apt' || (zone === 'out' && isInsideMarket(P.x, P.z))) ? { x: 15.0, y: 0, z: APT_DOOR.outZ, ry: hero.group.rotation.y } : { x: P.x, y: 0, z: P.z, ry: hero.group.rotation.y }; players.set(me.id, me); if (now) { saveT = performance.now(); void net.save(me); } }
+let accountReady = false, changeSaveT = 0, loggingOut = false;
+let persistClosing = false;
+function persist(now = false) {
+  if (!me || !accountReady || accounts.blocked) return;
+  me.pos = zone === 'depo' ? { x: DEPO_ENTRY.backX, y: 0, z: DEPO_ENTRY.backZ, ry: 0 } : (zone === 'apt' || (zone === 'out' && isInsideMarket(P.x, P.z))) ? { x: 15.0, y: 0, z: APT_DOOR.outZ, ry: hero.group.rotation.y } : { x: P.x, y: 0, z: P.z, ry: hero.group.rotation.y };
+  const t = me.taskCounts;
+  t.marketSeason = MARKET_SEASON;
+  t.marketProfit = Math.round((sim.state.netProfit ?? 0) * 100) / 100;
+  t.marketDay = sim.state.day ?? 1;
+  t.marketSold = sim.state.itemsSold ?? 0;
+  t.marketEarned = Math.round((sim.state.totalEarned ?? 0) * 100) / 100;
+  players.set(me.id, me);
+  if (now) { saveT = performance.now(); void net.save(me, persistClosing); }
+}
 // ---------- GTA tarzı görev motoru ----------
 const tc = (k: string) => me?.taskCounts[k] ?? 0;
 const money = () => tc('money');
@@ -694,7 +709,7 @@ let uiT2 = 0;
 // ---- yan işler ----
 function nearHelp() { if (driving || zone !== 'out') return null; for (const h of HELPS) { if (helpCd[h.id] && Date.now() - helpCd[h.id] < HELP_COOLDOWN) continue; if (Math.hypot(P.x - h.x, P.z - h.z) < 2.4) return h; } return null; }
 function finishHelp() {
-  const h = HELPS.find(x => x.id === helpJob!.id)!; helpJob = null; helpCd[h.id] = Date.now(); localStorage.setItem('pm3_help', JSON.stringify(helpCd));
+  const h = HELPS.find(x => x.id === helpJob!.id)!; helpJob = null; helpCd[h.id] = Date.now(); localStorage.setItem((QA_MODE ? 'pm_qa_s3_help' : 'pm_s3_help'), JSON.stringify(helpCd));
   addMoney(15); floatText('+30 XP', '#ff7aa8'); audio.play('coin'); toast('💗 ' + h.title + ': +30 XP, +15₺'); addXp(30, 'Yardım', h.id); persist(true);
 }
 let kid: { av: Avatar; follow: boolean } | null = null, kidAt = performance.now() + 60000;
@@ -786,6 +801,14 @@ const sim = new SupermarketSim({
     persist(true);
     net.updateMeta(metaOf());
   },
+  onChange: () => {
+    if (!me || !accountReady || changeSaveT) return;
+    changeSaveT = window.setTimeout(() => { changeSaveT = 0; if (me) persist(true); }, 800);
+  },
+  refreshLeaderboard: async () => {
+    if (me && accountReady) await accounts.save();
+    await net.refreshBoard();
+  },
   getLeaderboard: () => {
     type E = { id: string; name: string; earned: number; profit: number; day: number; sold: number; online: boolean; isMe: boolean };
     const byId = new Map<string, E>();
@@ -796,11 +819,7 @@ const sim = new SupermarketSim({
       if (tc.marketSeason !== MARKET_SEASON) continue; // eski sezon / eski oyuncular gösterilmez
       byId.set(p.id, { id: p.id, name: p.name, earned: Math.max(0, num(tc.marketEarned)), profit: num(tc.marketProfit), day: Math.max(1, num(tc.marketDay)), sold: num(tc.marketSold), online: onlineMap.has(p.id), isMe: !!me && p.id === me.id });
     }
-    for (const o of online) {
-      if (o.marketSeason !== MARKET_SEASON) continue;
-      const prev = byId.get(o.id);
-      byId.set(o.id, { id: o.id, name: o.name, earned: Math.max(prev?.earned ?? 0, num(o.marketEarned)), profit: prev && prev.earned > num(o.marketEarned) ? prev.profit : num(o.marketProfit), day: Math.max(prev?.day ?? 1, num(o.marketDay)), sold: Math.max(prev?.sold ?? 0, num(o.marketSold)), online: true, isMe: !!me && o.id === me.id });
-    }
+    // Lider tablosu yalnızca kayıtlı hesapların sunucudaki verilerini kullanır.
     if (me) {
       byId.set(me.id, { id: me.id, name: me.name, earned: sim.state.totalEarned ?? 0, profit: sim.state.netProfit ?? 0, day: sim.state.day ?? 1, sold: sim.state.itemsSold ?? 0, online: true, isMe: true });
     }
@@ -816,7 +835,9 @@ const charCreator = new CharCreator({
   onSave: cfg => {
     hero.setCustom(cfg);
     if (me) {
-      net.updateMeta(metaOf());
+      saveCharConfig(cfg, me.id);
+      void net.updateMeta(metaOf());
+      persist(true);
       toast('🎨 Karakterin güncellendi!', 2000);
     }
   },
@@ -899,9 +920,10 @@ function renderPanel() {
     h += '<div class="sec">🔓 Seviye ödülleri</div>' + [[2, '📯 Korna (H)'], [3, '🚚 Ford Transit'], [3, '🟢 Tezgâhtar rozeti'], [5, '🔵 Reyon Sorumlusu'], [7, '🟣 Usta'], [10, '🟡 Pehlivan']].map(([lv, t]) => '<div class="pp"><i style="background:' + (r.level >= (lv as number) ? '#22c55e' : '#cbd5e1') + '"></i><span>' + t + '</span><b>Sv. ' + lv + '</b></div>').join('');
     h += '<div class="sec">🎖️ Rozetler</div><div class="badges">' + BADGES.map(b => '<span class="' + (me!.completed.includes('b:' + b.id) ? '' : 'off') + '" title="' + esc(b.desc) + '">' + b.icon + ' ' + esc(b.name) + '</span>').join('') + '</div>';
   } else if (tab === 'board') {
-    const lb = [...players.values()].sort((a, b) => b.points - a.points).slice(0, 25);
-    h = '<p class="empty">' + (net.mode === 'online' ? '🟢 Canlı: herkes aynı tabloyu görüyor.' : '💾 Çevrimdışı: bu cihazdaki kayıtlar.') + '</p><ol class="lb">' + lb.map(q => { const rr = rankOf(q.points); return '<li class="' + (q.id === me!.id ? 'me' : '') + '"><span>' + esc(q.name) + ' <small class="mut">' + rr.rank.name + '</small></span><b>Sv. ' + rr.level + ' · ' + q.points + ' XP</b></li>'; }).join('') + '</ol>';
-    h += '<div class="sec">Rütbeler</div>' + RANKS.map(x => '<div class="pp"><i style="background:' + x.color + '"></i><span>' + x.name + '</span><b>Sv. ' + x.lv + '+</b></div>').join('');
+    const lb = [...players.values()].sort((a, b) => ((b.taskCounts.marketProfit ?? 0) - (a.taskCounts.marketProfit ?? 0)) || ((b.taskCounts.marketEarned ?? 0) - (a.taskCounts.marketEarned ?? 0)));
+    const tl = (v: number | undefined) => '₺' + (v ?? 0).toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    h = '<button type="button" data-leader="1">🏆 Lider Tablosunu Aç</button><p class="empty">Net Kâr sıralaması · ' + lb.length + ' kayıtlı oyuncu</p><ol class="lb">' + lb.map(q => '<li class="' + (q.id === me!.id ? 'me' : '') + '"><span>' + esc(q.name) + '<small class="mut"> Ciro ' + tl(q.taskCounts.marketEarned) + '</small></span><b>' + tl(q.taskCounts.marketProfit) + '</b></li>').join('') + '</ol>';
+    h += '<div class="sec">Hesabım</div><button type="button" data-logout="1">🚪 Çıkış Yap (' + esc(me.name) + ')</button>';
   } else if (tab === 'players') {
     const list = online.length ? online : [metaOf()];
     h = '<p class="empty">Şu an dünyada ' + list.length + ' çalışan var. İsimleri başlarının üstünde görürsün.</p>' + list.map(o => {
@@ -916,8 +938,8 @@ function renderPanel() {
   }
   $('panelBody').innerHTML = h;
 }
-$('panelBody').addEventListener('click', e => { const b = (e.target as HTMLElement).closest('button[data-call]'); if (b && !ms && !callOpen) { setPanel(false); callBoss(); } });
-$('tabs').addEventListener('click', e => { const b = (e.target as HTMLElement).closest('button'); if (!b) return; tab = b.dataset.t as typeof tab; for (const x of $('tabs').querySelectorAll('button')) x.setAttribute('aria-pressed', String(x === b)); renderPanel(); });
+$('panelBody').addEventListener('click', e => { const t = e.target as HTMLElement; if (t.closest('[data-leader]')) { setPanel(false); sim.openLeaderboard(); return; } if (t.closest('[data-logout]')) { void logout(); return; } const b = (e.target as HTMLElement).closest('button[data-call]'); if (b && !ms && !callOpen) { setPanel(false); callBoss(); } });
+$('tabs').addEventListener('click', e => { const b = (e.target as HTMLElement).closest('button'); if (!b) return; tab = b.dataset.t as typeof tab; if (tab === 'board') void net.refreshBoard(); for (const x of $('tabs').querySelectorAll('button')) x.setAttribute('aria-pressed', String(x === b)); renderPanel(); });
 function setPanel(open: boolean) {
   $('panel').classList.toggle('closed', !open);
   document.body.classList.toggle('sheet-open', open && isMobileUI());
@@ -942,7 +964,7 @@ addEventListener('resize', () => { if (!isMobileUI()) document.body.classList.re
     const b = (e.target as HTMLElement).closest('button') as HTMLButtonElement | null; if (!b) return;
     if (b.dataset.emote) { emote(b.dataset.emote); close(); return; }
     const a = b.dataset.act;
-    if (a === 'cam') cycleCam(); else if (a === 'sound') toggleSound(); else if (a === 'exit') { close(); void logout(); return; }
+    if (a === 'leader') sim.openLeaderboard(); else if (a === 'cam') cycleCam(); else if (a === 'sound') toggleSound(); else if (a === 'exit') { close(); void logout(); return; }
     else if (a === 'bigmap') { document.body.classList.toggle('bigmap'); }
     else if (a === 'map') { document.body.classList.toggle('nomap'); localStorage.setItem('pm3_nomap', document.body.classList.contains('nomap') ? '1' : '0'); }
     if (a !== 'sound' && a !== 'map') close();
@@ -959,48 +981,164 @@ for (const [id, k] of [['dL', 'l'], ['dR', 'r'], ['dG', 'g'], ['dB', 'b']] as co
 $('dX').addEventListener('click', () => interact());
 $('dlg').addEventListener('click', e => { const b = (e.target as HTMLElement).closest('button[data-o]') as HTMLButtonElement | null; if (!b) return; if (b.dataset.o === 'x') { talking = null; $('dlg').classList.add('hide'); return; } pickOpt(+b.dataset.o!); });
 // ---------- Giriş ----------
-function renderKnown() {
-  const all = new Map<string, PlayerData>(); for (const p of Object.values(localPlayers())) all.set(p.id, p); for (const p of players.values()) all.set(p.id, p);
-  const list = [...all.values()].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 8);
-  $('knownPlayers').innerHTML = list.map(p => '<button type="button" data-n="' + esc(p.name) + '">' + esc(p.name) + ' · ' + p.points + '</button>').join('');
+let authMode: 'register' | 'login' = 'register';
+let authBusy = false;
+function showAuth(part: 'auth' | 'takeover' | 'resume' = 'auth') {
+  $('authPanel').classList.toggle('hide', part !== 'auth');
+  $('takeoverPanel').classList.toggle('hide', part !== 'takeover');
+  $('resumePanel').classList.toggle('hide', part !== 'resume');
 }
-$('knownPlayers').addEventListener('click', e => { const b = (e.target as HTMLElement).closest('button'); if (b) { ($('nameInput') as HTMLInputElement).value = b.dataset.n!; ($('loginForm') as HTMLFormElement).requestSubmit(); } });
-($('nameInput') as HTMLInputElement).value = localStorage.getItem('pm3_last') ?? '';
-$('loginForm').addEventListener('submit', async e => {
-  e.preventDefault(); audio.play('click');
-  const name = ($('nameInput') as HTMLInputElement).value.trim().replace(/\s+/g, ' ');
-  if (name.length < 2 || !keyOf(name)) { $('loginErr').textContent = 'En az 2 harfli bir isim yaz.'; return; }
-  const id = keyOf(name); $('loginErr').textContent = '';
-  const { row, foreign } = await net.loadPlayer(id);
-  if (foreign) { $('loginErr').textContent = 'Bu isim başka bir cihazda kayıtlı. Farklı bir isim seç.'; return; }
-  if (online.some(o => o.id === id)) { $('loginErr').textContent = 'Bu isimle şu an biri oyunda.'; return; }
-  const local = localPlayers()[id];
-  me = row ?? local ?? blankPlayer(name);
-  if (local && row && local.points > row.points && local.updatedAt > row.updatedAt) me = local;
-  me.name = name; cur();
-  localStorage.setItem('pm3_last', name);
+function setAuthMode(mode: 'register' | 'login') {
+  authMode = mode;
+  const reg = mode === 'register';
+  $('tabRegister').setAttribute('aria-selected', String(reg));
+  $('tabLogin').setAttribute('aria-selected', String(!reg));
+  $('authTitle').textContent = reg ? 'Marketin yeni yöneticisi sen ol!' : 'Tekrar hoş geldin!';
+  $('authDesc').textContent = reg ? 'Bir kullanıcı adı ve kolay hatırlayacağın bir şifre seç. E-posta veya telefon gerekmez.' : 'Kullanıcı adın ve şifrenle kendi marketine kaldığın yerden devam et.';
+  $('authSubmit').textContent = reg ? 'Kayıt Ol' : 'Giriş Yap';
+  $<HTMLInputElement>('pinInput').autocomplete = reg ? 'new-password' : 'current-password';
+  $('btnLoginChar').classList.toggle('hide', !reg);
+  $('loginErr').textContent = '';
+}
+function setAuthBusy(busy: boolean) {
+  authBusy = busy;
+  for (const el of document.querySelectorAll<HTMLButtonElement>('#login button, #login input')) el.disabled = busy;
+}
+$('tabRegister').onclick = () => setAuthMode('register');
+$('tabLogin').onclick = () => setAuthMode('login');
+$('pinShow').onclick = () => {
+  const p = $<HTMLInputElement>('pinInput'), show = p.type === 'password';
+  p.type = show ? 'text' : 'password'; $('pinShow').textContent = show ? 'Gizle' : 'Göster';
+};
+$('loginLeader').onclick = () => sim.openLeaderboard();
+
+async function enterAccount(r: AccountResult) {
+  if (!r.takenOver) {
+    showAuth('takeover');
+    $('takeoverText').textContent = 'Hoş geldin ' + String(r.player?.name ?? '') + '! Hacı Pehlivan, Pehlivan Market\'in anahtarlarını sana veriyor.';
+    return;
+  }
+  const p = fromRow(r.player as Parameters<typeof fromRow>[0]);
+  me = p; cur();
   players.set(me.id, me);
+  sim.setPlayer(me.id, r.market ?? {});
+  const cfg = r.character ? normalizeChar(r.character) : charCreator.current;
+  saveCharConfig(cfg, me.id);
+  hero.setCustom(charCreator.reloadForPlayer(me.id));
   hero.group.visible = true;
-  if (me.pos && Number.isFinite(me.pos.x) && localStorage.getItem('pm3_world') === 'osm1') { P.set(me.pos.x, 0, me.pos.z); hero.group.rotation.y = me.pos.ry; yaw = me.pos.ry + Math.PI; toast('📍 Kaldığın yerden devam ediyorsun'); }
-  else { P.set(0, 0, 13); hero.group.rotation.y = Math.PI; yaw = 0; }
+  if (me.pos && Number.isFinite(me.pos.x)) {
+    P.set(me.pos.x, 0, me.pos.z); hero.group.rotation.y = me.pos.ry; yaw = me.pos.ry + Math.PI;
+    toast('📍 Kaldığın yerden devam ediyorsun');
+  } else { P.set(0, 0, 13); hero.group.rotation.y = Math.PI; yaw = 0; }
   zone = zoneOf(P.x, P.z); snapCam = true; fading = false;
-  localStorage.setItem('pm3_world', 'osm1');
   world.collide(P);
+  accounts.snapshot = () => ({ player: toRow(me!), market: sim.snapshot(), character: charCreator.current });
+  accountReady = true;
   $('login').classList.add('hide'); $('hud').classList.remove('hide');
   ambience.setActive(true); ambience.start();
-  await net.join(metaOf()); persist(true);
-  me.active = []; {
-    const tc = me.taskCounts ?? {};
-    const fresh = tc.marketSeason !== MARKET_SEASON;
-    if (fresh) { tc.marketSeason = MARKET_SEASON; tc.marketEarned = 0; tc.marketProfit = 0; tc.marketDay = 1; tc.marketSold = 0; me.taskCounts = tc; }
-    sim.setPlayer(me.id, fresh ? 0 : (tc.marketEarned ?? 0), fresh ? undefined : { profit: tc.marketProfit ?? 0, sold: tc.marketSold ?? 0, day: tc.marketDay ?? 1 });
-    if (fresh) persist(true);
-  } renderAll(); nextCallAt = 0; sim.setHudVisible(true);
-  toast('Hoş geldin ' + name + '! Pehlivan Market seni bekliyor 🛒', 3200, true);
+  me.active = [];
+  renderAll(); nextCallAt = 0; sim.setHudVisible(true);
+  toast('Hoş geldin ' + p.name + '! Pehlivan Market seni bekliyor 🛒', 3200, true);
+  void net.join(metaOf());
+  void net.refreshBoard();
+}
+
+$('loginForm').addEventListener('submit', async e => {
+  e.preventDefault(); if (authBusy) return;
+  audio.play('click');
+  const name = $<HTMLInputElement>('nameInput').value.trim().replace(/\s+/g, ' ');
+  const pin = $<HTMLInputElement>('pinInput').value;
+  if (name.length < 2) { $('loginErr').textContent = 'En az 2 harfli bir kullanıcı adı yaz.'; return; }
+  if (pin.length < 4) { $('loginErr').textContent = 'Şifren en az 4 karakter olmalı.'; return; }
+  $('loginErr').textContent = '';
+  setAuthBusy(true);
+  try {
+    const r = authMode === 'register' ? await accounts.register(name, pin, charCreator.current) : await accounts.login(name, pin);
+    if (!r.ok) { $('loginErr').textContent = r.message || 'İşlem tamamlanamadı.'; return; }
+    $<HTMLInputElement>('pinInput').value = '';
+    await enterAccount(r);
+  } finally { setAuthBusy(false); }
 });
-async function logout() { if (!me) return; ambience.setActive(false); // çıkışta ambiyans susar
-  if (driving) exitVehicle(); persist(true); working = null; await net.leave(); me = null; hero.group.visible = false; for (const p of peers.values()) p.av.dispose(); peers.clear(); ms = null; renderObj(); sim.setHudVisible(false); $('hud').classList.add('hide'); $('login').classList.remove('hide'); renderKnown(); }
-addEventListener('pagehide', () => { if (me) persist(true); });
+
+$('takeoverBtn').onclick = async () => {
+  if (authBusy) return;
+  setAuthBusy(true); $('loginErr').textContent = '';
+  try {
+    const r = await accounts.takeover(sim.initialState());
+    if (!r.ok) {
+      $('loginErr').textContent = r.message || 'Market devralınamadı. Tekrar dene.';
+      if (r.code === 'session') { accounts.forget(); setAuthMode('login'); showAuth('auth'); }
+      return;
+    }
+    await enterAccount(r);
+    confetti(60);
+  } finally { setAuthBusy(false); }
+};
+
+async function resumeAccount() {
+  if (!accounts.token) { showAuth('auth'); return; }
+  showAuth('resume');
+  $('resumeText').textContent = 'Marketin açılıyor…';
+  $('resumeRetry').classList.add('hide');
+  const r = await accounts.resume();
+  if (r.ok) { await enterAccount(r); return; }
+  if (r.network) { $('resumeText').textContent = r.message || 'Bağlantı kurulamadı.'; $('resumeRetry').classList.remove('hide'); return; }
+  accounts.forget(); setAuthMode('login'); showAuth('auth');
+  $('loginErr').textContent = r.message || '';
+}
+$('resumeRetry').onclick = () => { void resumeAccount(); };
+const leaveEntry = async () => {
+  await accounts.logout(true);
+  setAuthMode('login'); showAuth('auth'); $('loginErr').textContent = '';
+};
+$('resumeExit').onclick = () => { void leaveEntry(); };
+$('takeoverExit').onclick = () => { void leaveEntry(); };
+
+function saveNotice(message: string, fatal: boolean) {
+  let box = document.getElementById('saveNotice');
+  if (!box) {
+    box = document.createElement('div'); box.id = 'saveNotice';
+    box.className = 'takeover-notice'; document.body.appendChild(box);
+  }
+  box.replaceChildren();
+  const p = document.createElement('p'); p.textContent = message; box.appendChild(p);
+  if (fatal) {
+    const again = document.createElement('button'); again.textContent = 'Tekrar giriş yap';
+    again.onclick = () => { void accounts.logout(true).finally(() => location.reload()); };
+    box.appendChild(again);
+    const reload = document.createElement('button'); reload.textContent = 'Yenile ve devam et';
+    reload.onclick = () => location.reload(); box.appendChild(reload);
+  } else {
+    const hide = box;
+    setTimeout(() => { if (!accounts.blocked) hide.remove(); }, 4000);
+  }
+}
+accounts.onProblem = saveNotice;
+
+async function logout() {
+  if (!me || loggingOut) return;
+  loggingOut = true;
+  if (driving) exitVehicle();
+  clearTimeout(changeSaveT); changeSaveT = 0;
+  persist(true);
+  if (!accounts.blocked) {
+    const ok = await accounts.flush();
+    if (!ok && !accounts.blocked && !confirm('Son ilerlemen kaydedilemedi. Yine de çıkış yapılsın mı?')) { loggingOut = false; return; }
+  }
+  accountReady = false;
+  ambience.setActive(false);
+  try { await Promise.race([net.leave(), new Promise(r => setTimeout(r, 1500))]); } catch { /* sayfa yenilenecek */ }
+  await accounts.logout();
+  try {
+    const st = QA_MODE ? sessionStorage : localStorage;
+    const del: string[] = [];
+    for (let i = 0; i < st.length; i++) { const k = st.key(i); if (k && (k.startsWith('pm_sim_v3') || k.startsWith('pm_qa_s3_sim') || k === 'pm_s3_players' || k === 'pm_char_s3')) del.push(k); }
+    for (const k of del) st.removeItem(k);
+    sessionStorage.setItem('pm_s3_after_logout', '1');
+  } catch { /* ignore */ }
+  location.reload();
+}
+addEventListener('pagehide', () => { if (me && !loggingOut) { persistClosing = true; persist(true); persistClosing = false; } });
 document.addEventListener('visibilitychange', () => { if (document.hidden && me) persist(true); ambience.setBackground(document.hidden); });
 
 // ---------- Minimap ----------
@@ -1297,9 +1435,12 @@ function updatePrompt() {
   if (o && o.k === 'work') { const tg = objTarget(); if (tg && Math.hypot(tg.x - P.x, tg.z - P.z) < 1.9) return show('🔧 Dur ve çalış: ' + esc(o.label), 0); }
   act.textContent = 'E'; el.classList.add('hide');
 }
-renderKnown();
 onConn('connecting');
 void net.start();
+try { if (sessionStorage.getItem('pm_s3_after_logout')) { sessionStorage.removeItem('pm_s3_after_logout'); setAuthMode('login'); } } catch { /* ignore */ }
+if (QA_MODE) $('connStatus').title = 'Deneme modu: kayıtlar yalnızca bu sekmede tutulur.';
+void resumeAccount();
+setInterval(() => { if (!document.hidden) void net.refreshBoard(); }, 30000);
 // ---------- Sürüm denetimi: yeni build yayınlandıysa eski paket çalışmasın ----------
 async function checkVersion() {
   if (typeof __BUILD_ID__ === 'undefined' || __BUILD_ID__ === 'dev') return;

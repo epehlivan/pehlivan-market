@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { Avatar } from './avatar';
 import { Audio } from './audio';
 import { World } from './world';
+import { QA_MODE } from './accounts';
 
 export interface SimProduct {
   id: string;
@@ -68,6 +69,7 @@ interface SimSave {
   netProfit: number;
   itemsSold: number;
   campaignSpent: number;
+  pendingBoxes?: { productId: string; qty: number }[];
 }
 
 interface DeliveryBox {
@@ -110,17 +112,22 @@ interface SimCustomer {
   exitX: number;
 }
 
-export const MARKET_SEASON = 2;
-const SAVE_KEY = 'pm_sim_v2';
-const LEGACY_SAVE_KEY = 'pm_sim_v1';
-/** Eski sezon (v1) market kayıtlarını sil: herkes sıfırdan başlar */
+export const MARKET_SEASON = 3;
+const SAVE_KEY = QA_MODE ? 'pm_qa_s3_sim' : 'pm_sim_v3';
+const simStore = () => QA_MODE ? sessionStorage : localStorage;
+/** Önceki sezonların yerel oyun kayıtları artık kullanılmaz. */
 export function wipeLegacySimSaves() {
+  if (QA_MODE) return;
   try {
     const del: string[] = [];
-    for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && (k === LEGACY_SAVE_KEY || k.startsWith(LEGACY_SAVE_KEY + '_'))) del.push(k); }
-    for (const k of del) localStorage.removeItem(k);
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && (k === 'pm_sim_v1' || k.startsWith('pm_sim_v1_') || k === 'pm_sim_v2' || k.startsWith('pm_sim_v2_'))) del.push(k);
+    }
+    for (const k of [...del, 'pm3_players', 'pm3_last', 'pm3_world', 'pm3_help', 'pm3_cust', 'pm_char_v1', 'pm3-auth', 'pm_tip_ped']) localStorage.removeItem(k);
   } catch { /* ignore */ }
 }
+const escLead = (v: unknown) => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' } as Record<string,string>)[c]!);
 export const fmtProfit = (n: number) => (n > 0 ? '+' : n < 0 ? '-' : '') + fmtTL(Math.abs(n));
 const r2 = (n: number) => Math.round(n * 100) / 100;
 const fmtTL = (n: number) => '₺' + n.toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -141,6 +148,8 @@ export interface SimDeps {
   confetti: (n?: number) => void;
   onEarn?: (totalEarned: number) => void;
   getLeaderboard?: () => LeaderEntry[];
+  onChange?: () => void;
+  refreshLeaderboard?: () => Promise<void>;
 }
 
 export class SupermarketSim {
@@ -226,53 +235,39 @@ export class SupermarketSim {
     };
   }
 
-  private loadState(): SimSave {
-    wipeLegacySimSaves();
-    const def = this.defaultState();
-    try {
-      const raw = localStorage.getItem(SAVE_KEY);
-      if (!raw) return def;
-      const parsed = JSON.parse(raw) as Partial<SimSave>;
-      return {
-        ...def,
-        ...parsed,
-        stock: { ...def.stock, ...(parsed.stock ?? {}) },
-        prices: { ...def.prices, ...(parsed.prices ?? {}) },
-        stats: { ...def.stats, ...(parsed.stats ?? {}) },
-      };
-    } catch { return def; }
+  private loadState(): SimSave { return this.defaultState(); }
+
+  initialState(): Record<string, unknown> { return { ...this.defaultState() }; }
+
+  snapshot(): Record<string, unknown> {
+    const pendingBoxes = this.boxes.map(b => ({ productId: b.productId, qty: b.qty }));
+    if (this.carried && this.carried.qty > 0) pendingBoxes.push({ ...this.carried });
+    return JSON.parse(JSON.stringify({ ...this.state, pendingBoxes }));
   }
 
   saveState() {
-    try {
-      const k = this.playerKey ? SAVE_KEY + '_' + this.playerKey : SAVE_KEY;
-      localStorage.setItem(k, JSON.stringify(this.state));
-      localStorage.setItem(SAVE_KEY, JSON.stringify(this.state));
-    } catch { /* ignore */ }
+    if (!this.playerKey) return;
+    try { simStore().setItem(SAVE_KEY + '_' + this.playerKey, JSON.stringify(this.snapshot())); } catch { /* ignore */ }
+    this.deps.onChange?.();
   }
 
-  setPlayer(playerKey: string, syncedEarned = 0, synced?: { profit: number; sold: number; day: number }) {
+  setPlayer(playerKey: string, saved: Record<string, unknown>): void {
     this.playerKey = playerKey;
-    const def = this.defaultState();
-    try {
-      const raw = localStorage.getItem(SAVE_KEY + '_' + playerKey);
-      if (raw) {
-        const parsed = JSON.parse(raw) as Partial<SimSave>;
-        this.state = {
-          ...def,
-          ...parsed,
-          stock: { ...def.stock, ...(parsed.stock ?? {}) },
-          prices: { ...def.prices, ...(parsed.prices ?? {}) },
-          stats: { ...def.stats, ...(parsed.stats ?? {}) },
-          totalEarned: Math.max(parsed.totalEarned ?? 0, syncedEarned),
-        };
-      } else {
-        this.state = { ...def, totalEarned: Math.max(0, syncedEarned) };
-        if (synced) { this.state.netProfit = synced.profit; this.state.itemsSold = synced.sold; }
-      }
-    } catch {
-      this.state = { ...def, totalEarned: Math.max(0, syncedEarned) };
+    const def = this.defaultState(), parsed = saved as Partial<SimSave>;
+    this.state = {
+      ...def, ...parsed,
+      stock: { ...def.stock, ...(parsed.stock ?? {}) },
+      prices: { ...def.prices, ...(parsed.prices ?? {}) },
+      stats: { ...def.stats, ...(parsed.stats ?? {}) },
+    };
+    for (const b of this.boxes) { this.outBoxGroup.remove(b.mesh); this.deps.world.interiorGroup.remove(b.mesh); }
+    this.boxes = []; this.carried = null; this.carryMesh.visible = false;
+    for (const b of parsed.pendingBoxes ?? []) {
+      const p = SIM_PRODUCTS.find(x => x.id === b.productId);
+      if (p && b.qty > 0) { this.spawnSidewalkBox(p); this.boxes[this.boxes.length - 1].qty = b.qty; }
     }
+    delete this.state.pendingBoxes;
+    try { simStore().setItem(SAVE_KEY + '_' + playerKey, JSON.stringify(this.snapshot())); } catch { /* ignore */ }
     this.refreshOpenSign();
     this.renderHud();
   }
@@ -606,21 +601,25 @@ export class SupermarketSim {
     if (this.pcOpen) this.renderPc();
   }
 
-  openLeaderboard() {
-    this.closeAllModals();
+  openLeaderboard(refresh = true) {
+    const scroll = !refresh ? (this.leaderEl.querySelector('.sim-lead-body')?.scrollTop ?? 0) : 0;
+    if (refresh) {
+      this.closeAllModals();
+      void this.deps.refreshLeaderboard?.().then(() => { if (this.leaderOpen) this.openLeaderboard(false); });
+    }
     this.leaderOpen = true;
     const rows = (this.deps.getLeaderboard ? this.deps.getLeaderboard() : []).sort((a, b) => (b.profit - a.profit) || (b.earned - a.earned));
     const top = rows[0];
     const medals = ['🥇', '🥈', '🥉'];
     const listHtml = rows.length === 0
       ? '<div class="sim-lead-empty">Yeni sezon başladı! İlk satışı yap, Net Kârını artır ve lider ol! 🛒</div>'
-      : rows.slice(0, 25).map((r, i) => {
+      : rows.map((r, i) => {
           const rankLbl = i < 3 ? medals[i] + ' #' + (i + 1) : '#' + (i + 1);
           const dot = r.online ? '<i class="sim-on-dot" title="Çevrimiçi"></i>' : '';
           const pf = r.profit ?? 0;
           return '<div class="sim-lead-row sim-lead-row2' + (r.isMe ? ' is-me' : '') + '">' +
             '<span class="sim-lead-rank">' + rankLbl + '</span>' +
-            '<span class="sim-lead-name"><span class="sim-lead-nm">' + dot + r.name + (r.isMe ? ' <small>(Sen)</small>' : '') + '</span>' +
+            '<span class="sim-lead-name"><span class="sim-lead-nm">' + dot + escLead(r.name) + (r.isMe ? ' <small>(Sen)</small>' : '') + '</span>' +
               '<small class="sim-lead-sub">Ciro: ' + fmtTL(r.earned ?? 0) + ' · Gün ' + (r.day ?? 1) + ' · ' + (r.sold ?? 0) + ' satış</small></span>' +
             '<b class="sim-lead-val sim-lead-profit ' + (pf < 0 ? 'neg' : 'pos') + '">' + fmtProfit(pf) + '</b>' +
           '</div>';
@@ -628,12 +627,13 @@ export class SupermarketSim {
     this.leaderEl.innerHTML =
       '<div class="sim-card sim-lead-card">' +
         '<div class="sim-head sim-os-head"><b>🏆 Pehlivan Market Kâr Liderliği</b><button id="simLeadClose">✕</button></div>' +
-        '<div class="sim-lead-note">🆕 Yeni sezon · Herkes sıfırdan başlar · Sıralama: <b>Net Kâr</b> (satış − satılan ürün maliyeti − kampanya gideri)</div>' +
-        (top ? '<div class="sim-lead-champ">👑 #1 Lider: <b>' + top.name + '</b> · <span>' + fmtProfit(top.profit ?? 0) + '</span></div>' : '') +
+        '<div class="sim-lead-note">'+rows.length+' oyuncu · Sıralama: <b>Net Kâr</b> (satış − satılan ürün maliyeti − kampanya gideri)</div>' +
+        (top ? '<div class="sim-lead-champ">👑 #1 Lider: <b>' + escLead(top.name) + '</b> · <span>' + fmtProfit(top.profit ?? 0) + '</span></div>' : '') +
         '<div class="sim-lead-body">' + listHtml + '</div>' +
         '<div class="sim-foot"><small style="margin-right:auto;color:#475569;font-weight:700">Senin Net Kârın: ' + fmtProfit(this.state.netProfit ?? 0) + ' · Ciro: ' + fmtTL(this.state.totalEarned ?? 0) + '</small><button class="sim-primary" id="simLeadOk">Kapat</button></div>' +
       '</div>';
     this.leaderEl.classList.remove('hide');
+    if (!refresh) { const body = this.leaderEl.querySelector('.sim-lead-body'); if (body) body.scrollTop = scroll; }
     this.leaderEl.querySelector('#simLeadClose')!.addEventListener('click', () => this.closeAllModals());
     this.leaderEl.querySelector('#simLeadOk')!.addEventListener('click', () => this.closeAllModals());
   }
@@ -1288,8 +1288,9 @@ export class SupermarketSim {
   }
 
   get debug() {
+    const self = this;
     return {
-      state: this.state,
+      get state() { return self.state; },
       boxesCount: this.boxes.length,
       carried: this.carried,
       customersCount: this.customers.length,

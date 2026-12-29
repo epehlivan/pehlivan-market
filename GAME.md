@@ -217,3 +217,10 @@ Apartman kapısı duvardan yaklaşık 2,86 m açıktaydı: v2'deki gibi `bb.max.
 - Test edilmedi: gerçek telefon, gerçek cihaz FPS değeri, bütün sokaklarda sürüş.
 - Bilinen sorunlar: bina kat sayısı, cephe ve renkler tahmindir. Oyun yolları bazı gerçek sokaklardan geniş olduğu için birçok bina yol kenarında kesildi. Kükürtlü'de adsız yaklaşık 43 m'lik bir yol parçası ana ağa bağlı değil. Yazılımsal çizimde yeni alanlarda kare süresi arttı.
 - Sıradaki adım: gerçek telefonda FPS ölçmek ve market çevresini fotoğraflarla karşılaştırmak.
+## Kayıt ve yeni sezon (29.12.2026)
+- Yedek etiketi: `yedek-kayit-sifirlama-oncesi` (79cf8d9).
+- Market sezonu `MARKET_SEASON = 3`; yerel kayıt anahtarları `pm_sim_v3_<oyuncu>`, `pm_s3_*`, `pm_char_s3`. Önceki sezon kayıtları kullanılmaz.
+- Oyuncular benzersiz kullanıcı adı ve şifreyle Kayıt Ol / Giriş Yap yapar; e-posta veya telefon istenmez. Herkes kendi marketini aynı koşullarla (₺1.250) devralır. Oturum cihazda hatırlanır; çıkış menüden yapılır.
+- Marketin tam kaydı sunucuda `public.pehlivan_market_accounts` içinde tutulur. Şifreler bcrypt, oturum anahtarları SHA-256 ile saklanır. İstemci tablolara doğrudan yazamaz; yalnızca `supabase/accounts-s3.sql` içindeki fonksiyonlar kullanılır.
+- Lider tablosu tüm kayıtlı oyuncuları Net Kâr'a göre sıralar ve ciroyu gösterir.
+- `?qa=1` yalnızca yerel deneme hesabı kullanır; sunucuya yazmaz.

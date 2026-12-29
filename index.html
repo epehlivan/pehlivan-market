@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover" />
 <meta name="theme-color" content="#14171c" />
 <meta name="description" content="Pehlivan Market — Osmangazi / Bursa. Three.js açık dünya, çok oyunculu market görev oyunu." />
-<title>Deneme – Pehlivan Market — Osmangazi / Bursa · Açık Dünya</title>
+<title>Pehlivan Market — Osmangazi / Bursa · Açık Dünya</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='14' fill='%23c8202f'/><text x='32' y='44' font-size='34' text-anchor='middle' fill='white' font-family='Arial' font-weight='900'>P</text></svg>" />
 </head>
 <body>
@@ -15,19 +15,44 @@
   <div class="gate">
     <span class="sign">PEHLİVAN MARKET</span>
     <span class="addr">📍 Alemdar Mah. 1. Işıklı Sk. No:51, Osmangazi / Bursa</span>
-    <h1>Markete hoş geldin!</h1>
-    <p>Kullanıcı adını yaz, içeri gir. Marketi gez, hale ve toptancıya git, bankayı-kargoyu hallet, müşterilere yardım et, puan topla. Herkes aynı dünyada!</p>
-    <form id="loginForm" autocomplete="off">
-      <input id="nameInput" maxlength="24" placeholder="Örn. Emir" aria-label="Kullanıcı adı" />
-      <button type="submit">Markete gir</button>
-    </form>
-    <button type="button" class="cc-login-btn" id="btnLoginChar"><span>🎨 Karakterini Oluştur</span><small id="loginCharSummary">Erkek 1 · 🧢 Şapka</small></button>
-    <div class="err" id="loginErr"></div>
-    <div class="known" id="knownPlayers"></div>
+    <div id="authPanel">
+      <div class="auth-tabs" role="tablist">
+        <button type="button" id="tabRegister" role="tab" aria-selected="true">Kayıt Ol</button>
+        <button type="button" id="tabLogin" role="tab" aria-selected="false">Giriş Yap</button>
+      </div>
+      <h1 id="authTitle">Marketin yeni yöneticisi sen ol!</h1>
+      <p id="authDesc">Bir kullanıcı adı ve kolay hatırlayacağın bir şifre seç. E-posta veya telefon gerekmez.</p>
+      <form id="loginForm" autocomplete="off">
+        <label for="nameInput">Kullanıcı adı</label>
+        <input id="nameInput" name="username" maxlength="24" placeholder="Örn. Emir" aria-label="Kullanıcı adı" autocapitalize="none" autocomplete="username" spellcheck="false" required />
+        <label for="pinInput">Şifre</label>
+        <div class="pin-wrap">
+          <input id="pinInput" name="password" type="password" minlength="4" maxlength="32" placeholder="En az 4 karakter, örn. 4 rakam" aria-label="Şifre" autocomplete="new-password" required />
+          <button type="button" id="pinShow" aria-label="Şifreyi göster">Göster</button>
+        </div>
+        <button type="submit" id="authSubmit">Kayıt Ol</button>
+      </form>
+      <button type="button" class="cc-login-btn" id="btnLoginChar"><span>🎨 Karakterini Oluştur</span><small id="loginCharSummary">Erkek 1 · 🧢 Şapka</small></button>
+    </div>
+    <div id="takeoverPanel" class="hide">
+      <div class="takeover-icon">🔑🏪</div>
+      <h1>Pehlivan Market'i devral</h1>
+      <p id="takeoverText"></p>
+      <div class="takeover-facts"><span>💵 ₺1.250 başlangıç parası</span><span>📦 Rafların hazır</span><span>🔑 Kendi marketin</span></div>
+      <p>Marketini istediğin zaman aç, ürün sat ve kazancını artır. Başka bir cihazdan aynı kullanıcı adıyla girip devam edebilirsin.</p>
+      <button type="button" id="takeoverBtn">🔑 Pehlivan Market'i devral</button>
+      <button type="button" id="takeoverExit" class="auth-secondary">Çıkış Yap</button>
+    </div>
+    <div id="resumePanel" class="hide">
+      <p id="resumeText">Marketin açılıyor…</p>
+      <button type="button" id="resumeRetry">Tekrar dene</button>
+      <button type="button" id="resumeExit" class="auth-secondary">Başka hesapla giriş yap</button>
+    </div>
+    <div class="err" id="loginErr" role="alert"></div>
+    <button type="button" id="loginLeader" class="auth-secondary">🏆 Lider Tablosu</button>
     <div class="note"><span id="connStatus">Bağlantı kontrol ediliyor…</span></div>
   </div>
 </section>
-
 
 <div id="hud" class="hide">
   <div class="card me">
@@ -43,16 +68,17 @@
     <button id="btnPanel" title="Görevler (Tab)">📋</button>
     <button id="btnCam" title="Kamera (V)">🎥</button>
     <button id="btnSound" title="Ses (M)">🔊</button>
-    <button id="btnExit" title="Çıkış">🚪</button>
+    <button id="btnExit" title="Çıkış Yap" aria-label="Çıkış Yap">🚪</button>
     <button id="menuBtn" class="mOnly" title="Menü" aria-label="Menü" aria-expanded="false">☰</button>
   </div>
   <div id="menu" class="hide" role="menu">
+    <button data-act="leader">🏆 Lider Tablosu</button>
     <button data-act="cam">🎥 Kamera modu</button>
     <button data-act="sound" id="menuSound">🔊 Ses</button>
     <button data-act="map">🗺️ Mini harita</button>
     <button data-act="bigmap">🧭 Büyük harita</button>
     <div class="emorow"><button data-emote="👋">👋</button><button data-emote="👍">👍</button><button data-emote="😄">😄</button><button data-emote="☕">☕</button><button data-emote="🙋">🙋</button></div>
-    <button data-act="exit" class="danger">🚪 Çıkış</button>
+    <button data-act="exit" class="danger">🚪 Çıkış Yap</button>
     <small class="credit">Harita verisi © OpenStreetMap katkıcıları<br>Ek bina izleri: Microsoft Global ML Building Footprints (CDLA Permissive 2.0)<br>Market ve araç modelleri: Meshy.ai ile üretildi</small>
   </div>
   <div id="sheetBackdrop"></div>
@@ -64,7 +90,7 @@
     <div class="sheethead"><b>📋 Görev</b><button id="panelClose" aria-label="Kapat">✕ Kapat</button></div>
     <div class="tabs" id="tabs">
       <button data-t="tasks" aria-pressed="true">Görev</button>
-      <button data-t="board" aria-pressed="false">Sıralama</button>
+      <button data-t="board" aria-pressed="false">🏆 Lider Tablosu</button>
       <button data-t="players" aria-pressed="false">Oyuncular</button>
       <button data-t="log" aria-pressed="false">Geçmiş</button>
     </div>

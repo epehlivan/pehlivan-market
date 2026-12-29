@@ -1,3 +1,4 @@
+import { QA_MODE } from './accounts';
 export type CharGender = 'male' | 'female';
 /** eski (v1) tek aksesuar alanı — geriye dönük uyumluluk için korunur */
 export type CharAccessory = 'none' | 'cap' | 'glasses' | 'backpack' | 'apron' | 'crown';
@@ -116,7 +117,8 @@ export const DEFAULT_CHAR: CharConfig = {
   shoeColor: '#111827',
 };
 
-const STORE_KEY = 'pm_char_v1';
+const STORE_KEY = 'pm_char_s3';
+const charStore = () => QA_MODE ? sessionStorage : localStorage;
 
 interface CharStore {
   default: CharConfig;
@@ -164,7 +166,7 @@ export function normalizeChar(raw: Partial<CharConfig> | null | undefined): Char
 
 export function loadCharConfig(playerKey?: string): CharConfig {
   try {
-    const raw = localStorage.getItem(STORE_KEY);
+    const raw = charStore().getItem(STORE_KEY);
     if (!raw) return { ...DEFAULT_CHAR };
     const st = JSON.parse(raw) as Partial<CharStore>;
     if (playerKey && st.byPlayer?.[playerKey]) return sanitize(st.byPlayer[playerKey]);
@@ -177,13 +179,13 @@ export function saveCharConfig(cfg: CharConfig, playerKey?: string) {
   const clean = sanitize(cfg);
   try {
     let st: CharStore = { default: clean, byPlayer: {} };
-    const raw = localStorage.getItem(STORE_KEY);
+    const raw = charStore().getItem(STORE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<CharStore>;
       st = { default: clean, byPlayer: { ...(parsed.byPlayer ?? {}) } };
     }
     if (playerKey) st.byPlayer[playerKey] = clean;
-    localStorage.setItem(STORE_KEY, JSON.stringify(st));
+    charStore().setItem(STORE_KEY, JSON.stringify(st));
   } catch { /* ignore */ }
 }
 
