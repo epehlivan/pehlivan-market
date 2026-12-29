@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { Districts } from './districts';
 import { TASKS, HELPS } from './data';
 import { buildCity, PolyGrid, NIGHT, streetFurniture } from './city';
 import { buildCityDetails } from './citydetail';
@@ -86,6 +87,8 @@ export class World {
     const key = (Math.floor(x / 8) + 512) * 1024 + Math.floor(z / 8) + 512; let l = this.propGrid.get(key); if (!l) this.propGrid.set(key, l = []); l.push(c);
   }
   polys = new PolyGrid();
+  districts: Districts | null = null;
+  private backdrop = new THREE.Group();
   blockers: THREE.Object3D[] = [];
   mapRects: MapRect[] = [];
   marketUpper = new THREE.Group();
@@ -1073,12 +1076,12 @@ export class World {
       `,
     });
     this.skyU = m.uniforms as unknown as typeof this.skyU;
-    const sky = new THREE.Mesh(geo, m); sky.renderOrder = -1; sky.frustumCulled = false; this.scene.add(sky);
+    const sky = new THREE.Mesh(geo, m); sky.renderOrder = -1; sky.frustumCulled = false; this.backdrop.name = 'backdrop'; this.scene.add(this.backdrop); this.backdrop.add(sky);
     // Uludağ silueti (Bursa'nın simgesi) — gün döngüsüne göre renk değiştirir
     const addMnt = (geoM: THREE.BufferGeometry, x: number, y: number, z: number, day: string, dusk: string, night: string) => {
       const mm = new THREE.MeshBasicMaterial({ color: day, fog: false });
       const mesh = new THREE.Mesh(geoM, mm);
-      mesh.position.set(x, y, z); this.scene.add(mesh);
+      mesh.position.set(x, y, z); this.backdrop.add(mesh);
       this.mountainMats.push({ mat: mm, day: new THREE.Color(day), dusk: new THREE.Color(dusk), night: new THREE.Color(night) });
     };
     addMnt(new THREE.ConeGeometry(340, 178, 9, 1), 760, 62, -170, '#7a92ab', '#6c5a74', '#162138');
@@ -1176,6 +1179,9 @@ export class World {
   private snapR = new THREE.Vector3(); private snapU = new THREE.Vector3(); private snapP = new THREE.Vector3();
   /** Gölge kamerası oyuncuyu izler; hedef ışık uzayında gölge dokusu pikseli (texel) adımlarına yuvarlanır → hareket ederken gölge kenarları titremez. */
   followSun(x: number, z: number) {
+    // Gökyüzü ve uzak siluet yalnızca eski alanın dışına çıkınca oyuncuyu izler.
+    const bx = Math.max(-540, Math.min(540, x)), bz = Math.max(-540, Math.min(540, z));
+    this.backdrop.position.set(x - bx, 0, z - bz);
     const d = this.sunDir, R = this.snapR, U = this.snapU, P = this.snapP;
     R.set(0, 1, 0).cross(d); if (R.lengthSq() < 1e-6) R.set(1, 0, 0); R.normalize();
     U.copy(d).cross(R).normalize();
@@ -1894,7 +1900,7 @@ export class World {
   blocked(x: number, z: number, r = 0.35) {
     const pq = { x, z }; this.propPush(pq, r); if (Math.abs(pq.x - x) + Math.abs(pq.z - z) > 1e-4) return true;
     if (this.colliders.some(c => x + r > c.minX && x - r < c.maxX && z + r > c.minZ && z - r < c.maxZ)) return true;
-    const q = { x, z }; const pu = this.polys.push(q, r); return Math.abs(pu.x) + Math.abs(pu.z) > 1e-4;
+    const q = { x, z }; const pu = this.polys.push(q, r); this.districts?.collide(q, r); return Math.abs(pu.x) + Math.abs(pu.z) > 1e-4 || Math.abs(q.x - x) + Math.abs(q.z - z) > 1e-4;
   }
   private validate() {
     const bad: string[] = [];
@@ -1934,6 +1940,7 @@ export class World {
       }
     }
     this.polys.push(p, r);
+    this.districts?.collide(p, r);
     return { x: p.x - ox, z: p.z - oz };
   }
   update(dt: number, time: number, actors: { x: number; z: number }[]) {

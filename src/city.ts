@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import geo from './geo.json';
+import marketSurroundings from './market-surroundings.json';
 import type { World } from './world';
 import { STATION, inRect } from './places';
 import { facadeAtlas, applyFacadeAtlas } from './facade';
@@ -7,9 +8,22 @@ import { asphaltPBR, sidewalkPBR, ASPHALT_TILE, SIDEWALK_TILE } from './streetma
 
 type P2 = [number, number];
 interface GeoRoad { w: number; k: string; n?: string; p: P2[] }
-interface GeoBld { l: number; p: P2[]; m?: number; n?: string }
+interface GeoBld { l: number; p: P2[]; m?: number; n?: string; rebuild?: number }
 interface GeoArea { c: string; p: P2[] }
-export const GEO = geo as unknown as { attr: string; roads: GeoRoad[]; bld: GeoBld[]; areas: GeoArea[]; pois: { n: string; x: number; z: number }[]; lamps?: [number, number, number][]; tl?: [number, number][] };
+const originalGEO = geo as unknown as { attr: string; roads: GeoRoad[]; bld: GeoBld[]; areas: GeoArea[]; pois: { n: string; x: number; z: number }[]; lamps?: [number, number, number][]; tl?: [number, number][] };
+
+/** 200 m: market çevresindeki eski binalar kaldırıldı; OSM ve Microsoft izlerinden sıfırdan kurulur. */
+export const MARKET_REBUILD_R = 200;
+export const GEO: typeof originalGEO = {
+  ...originalGEO,
+  bld: [
+    ...originalGEO.bld.filter(b => {
+      let x = 0, z = 0; for (const p of b.p) { x += p[0]; z += p[1]; }
+      return Math.hypot(x / b.p.length, z / b.p.length) > MARKET_REBUILD_R;
+    }),
+    ...(marketSurroundings as unknown as GeoBld[]),
+  ],
+};
 
 export interface Poly { xs: number[]; zs: number[]; minX: number; maxX: number; minZ: number; maxZ: number; h: number }
 const CELL = 24;
@@ -71,7 +85,7 @@ export function updateTrafficLights(time: number) {
 export function streetFurniture(w: World) {
   const scene = w.scene;
   // sokak lambaları (instanced)
-  const L = (GEO.lamps ?? []).filter(([x, z]) => !inRect(STATION, x, z, 2));
+  const L = (GEO.lamps ?? []).filter(([x, z]) => !inRect(STATION, x, z, 2) && !(Math.hypot(x, z) <= MARKET_REBUILD_R + 30 && w.polys.solidAt(x, 1, z)));
   if (L.length) {
     const poleG = new THREE.CylinderGeometry(.07, .1, 5.2, 6); poleG.translate(0, 2.6, 0);
     const armG = new THREE.BoxGeometry(1.3, .08, .08); armG.translate(-.6, 5.1, 0);

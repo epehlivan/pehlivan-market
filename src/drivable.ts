@@ -25,6 +25,7 @@ for (const r of [MARKET_LOT, ORHAN_EXT, STATION, HAL_YARD, BANK_BAY]) addPoly(re
 /** ceplerin en yakın yola bağlantısı (bordür rampası) */
 export function addDriveway(ax: number, az: number, bx: number, bz: number, hw: number) { addSeg(ax, az, bx, bz, hw); }
 addDriveway(HAL_YARD.minX + 3, -74, 176.3, -76.5, 3.6);
+export function addRoad(pts: P2[], w: number) { for (let i = 1; i < pts.length; i++) addSeg(pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1], w / 2 - INSET); }
 
 function inPoly(p: Poly, x: number, z: number) {
   if (x < p.minX || x > p.maxX || z < p.minZ || z > p.maxZ) return false;

@@ -206,3 +206,14 @@ Apartman kapısı duvardan yaklaşık 2,86 m açıktaydı: v2'deki gibi `bb.max.
 - aile-oyun'da anonim giriş kapalı olduğu için istemci anon rolüyle çalışır; RLS: SELECT/INSERT/UPDATE anon + authenticated. DELETE istemciye verilmedi. owner_id boş kalabilir, bu yüzden isim sahipliği cihazlar arasında artık sunucuda doğrulanmaz.
 - Bağlantı adresi ve genel anon anahtarı src/net.ts içinde sabittir; GitHub Actions secret'ları hâlâ eski projeyi gösterdiği için ortam değişkenleri kullanılmaz. Arayüzde gösterilmez.
 - Yedek: yedek-supabase-tasima-oncesi (354bf0f).
+## Deneme — Kükürtlü ve Alemdar (29.12.2026)
+- Ayrı dal: `deneme-kukurtlu-alemdar`. Yedek: `yedek-mahalle-deneme-oncesi` (31d4b8a). Canlı siteye alınmadı.
+- Açmak için: `npm run build`, ardından `npx vite preview`. Kontroller aynı: WASD/oklar yürüme, Shift koşma, E etkileşim/araca binme, araçta WASD.
+- OSM mahalle sınırları (Alemdar 8281310, Kükürtlü 8318340) kullanılır. Veri önceden hazırlanmıştır: `public/mahalle/`, 57 parça (240 m). Oyun sırasında Overpass isteği yapılmaz. Eksik OSM binaları Microsoft Global ML Building Footprints (CDLA Permissive 2.0) ile tamamlandı.
+- `src/districts.ts`: mobilde 150 m içinde ayrıntılı, 430 m'ye kadar sade binalar; uzaktaki parçalar kaldırılır. Arazi eğimi yoktur. Deneme sürümünde altta küçük FPS göstergesi vardır.
+- Pehlivan Market **1. Orhan Sokak** üzerindedir. Marketin 200 m çevresindeki 361 eski bina kaldırıldı; `src/market-surroundings.json` içindeki 550 bina (506 OSM, 44 Microsoft) ile baştan kuruldu. Market, üstündeki daire, otopark ve iki araçlık yol korundu.
+- Kapsanan alan 1,166 → 2,455 km²; bina 541 → 2.388; yol parçası 222 → 536.
+- Doğrulandı (`?qa=1`, 844×390 mobil öykünme, yazılımsal çizim): iki mahalleye eski sınırdan yürüyerek ve araçla geçiş, dış sınır, kapı ve teslimat noktalarının açıklığı, iki mahalleye navigasyon rotası.
+- Test edilmedi: gerçek telefon, gerçek cihaz FPS değeri, bütün sokaklarda sürüş.
+- Bilinen sorunlar: bina kat sayısı, cephe ve renkler tahmindir. Oyun yolları bazı gerçek sokaklardan geniş olduğu için birçok bina yol kenarında kesildi. Kükürtlü'de adsız yaklaşık 43 m'lik bir yol parçası ana ağa bağlı değil. Yazılımsal çizimde yeni alanlarda kare süresi arttı.
+- Sıradaki adım: gerçek telefonda FPS ölçmek ve market çevresini fotoğraflarla karşılaştırmak.

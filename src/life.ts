@@ -33,6 +33,20 @@ const grid = new Map<number, number[]>();
 roads.forEach((r, ri) => r.p.forEach((_, s) => { if (s >= r.p.length - 1) return; const a = r.p[s], b = r.p[s + 1], n = Math.max(1, Math.ceil(r.len[s] / 20)); for (let k = 0; k <= n; k++) { const x = a[0] + (b[0] - a[0]) * k / n, z = a[1] + (b[1] - a[1]) * k / n, key = ck(Math.floor(x / CELL), Math.floor(z / CELL)); let l = grid.get(key); if (!l) grid.set(key, l = []); const code = ri * 256 + s; if (l[l.length - 1] !== code) l.push(code); } }));
 const nodes = new Map<string, [number, number][]>();
 roads.forEach((r, ri) => r.p.forEach((q, vi) => { const k = q[0].toFixed(1) + ',' + q[1].toFixed(1); let l = nodes.get(k); if (!l) nodes.set(k, l = []); l.push([ri, vi]); }));
+export function addLifeRoad(p: [number, number][], w: number, n: string) {
+  if (p.length < 2 || w < 2) return;
+  const r: Rd = { w, n: n || undefined, p, len: p.slice(1).map((q, i) => Math.hypot(q[0] - p[i][0], q[1] - p[i][1])), off: w >= 8 ? w / 2 + 1.1 : w >= 6 ? w / 2 + .8 : .4 };
+  const ri = roads.push(r) - 1;
+  p.forEach((a, s) => {
+    const nk = a[0].toFixed(1) + ',' + a[1].toFixed(1); let ns = nodes.get(nk); if (!ns) nodes.set(nk, ns = []); ns.push([ri, s]);
+    if (s >= p.length - 1 || s >= 256) return;
+    const b = p[s + 1], count = Math.max(1, Math.ceil(r.len[s] / 20));
+    for (let k = 0; k <= count; k++) {
+      const x = a[0] + (b[0] - a[0]) * k / count, z = a[1] + (b[1] - a[1]) * k / count, key = ck(Math.floor(x / CELL), Math.floor(z / CELL));
+      let l = grid.get(key); if (!l) grid.set(key, l = []); const code = ri * 256 + s; if (l[l.length - 1] !== code) l.push(code);
+    }
+  });
+}
 /** (x,z)'ye en yakın yol parçası: {ri, seg, t, dist} */
 function nearSeg(x: number, z: number, maxD = 60) {
   let best: { ri: number; seg: number; t: number; d: number } | null = null; const ci = Math.floor(x / CELL), cj = Math.floor(z / CELL), rr = Math.ceil(maxD / CELL);

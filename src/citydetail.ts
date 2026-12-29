@@ -270,6 +270,8 @@ export function buildCityDetails(w: World) {
       const gap = ns.d - ns.s.hw, parallel = Math.abs(ns.dx * ux + ns.dz * uz) > .75;
       const facing = parallel && gap < 6;
       if (inNoDecor(mx, mz, 3)) continue;
+      // Another rebuilt building may share this wall: don't put balconies inside it.
+      if (b.rebuild && w.polys.solidAt(mx + nx * 1.0, 1, mz + nz * 1.0)) continue;
       // dükkânlar (zemin kat)
       const shopOK = facing && b.l >= 2 && (ns.s.w >= 11 || (ns.s.w >= 9 && rnd() < .45));
       if (shopOK) {

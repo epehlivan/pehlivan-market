@@ -13,9 +13,10 @@ import { Net, localPlayers, type PosMsg, type PresenceMeta, type NetMode, type C
 import { Audio, Ambience } from './audio';
 import { Vehicle, VEH_NAMES, updateVehicleBeams, type VehKind } from './vehicles';
 import { missionFor, BADGES, type Mission, type Obj } from './missions';
-import { route, streetName, trafficRoads } from './route';
+import { route, streetName, trafficRoads, setStreetProvider } from './route';
 import { Life } from './life';
 import { batchStatic } from './batch';
+import { Districts } from './districts';
 import { Locals } from './locals';
 import { STATION_STOP } from './places';
 import { CatQuest, VET } from './cat';
@@ -735,6 +736,9 @@ function updateTraffic(dt: number) {
   }
 }
 batchStatic(world);
+const districts = new Districts(world, isTouch || innerHeight < 500);
+world.districts = districts;
+setStreetProvider((x, z) => districts.street(x, z));
 const life = new Life(world, scene, vehicles, news, k => audio.play(k as 'horn'), isTouch);
 const catQ = new CatQuest({
   life, scene, P, heroYaw: () => hero.group.rotation.y, driving: () => driving, zone: () => zone, me: () => me, money, setMoney: v => { if (me) { me.taskCounts.money = v; renderHud(); } },
@@ -1006,6 +1010,7 @@ function drawMinimap() {
   mg.beginPath(); mg.arc(R, R, R, 0, 7); mg.clip(); mg.fillStyle = '#c9c5bd'; mg.fillRect(0, 0, W, W);
   const th = camMode === 'orbit' ? orbitAng : yaw; mg.translate(R, R); mg.rotate(th); mg.scale(sc, sc); mg.translate(-P.x, -P.z);
   mg.drawImage(cityMap, -550, -550);
+  districts.drawMap(mg, P.x, P.z);
   for (const r of world.mapRects) { if (r.w * r.d > 4000) continue; mg.fillStyle = r.c; mg.fillRect(r.x - r.w / 2, r.z - r.d / 2, r.w, r.d); }
   for (const v of vehicles) { mg.save(); mg.translate(v.x, v.z); mg.rotate(-v.h); mg.fillStyle = v.id === 'vw' ? '#111' : v.id === 'ford' ? '#fff' : '#888'; mg.strokeStyle = v.drivable ? '#ffcf1f' : '#333'; mg.lineWidth = 1; mg.fillRect(-1, -v.len / 2, 2, v.len); mg.strokeRect(-1, -v.len / 2, 2, v.len); mg.restore(); }
   for (const c of custs.values()) { mg.fillStyle = '#ff3b30'; mg.beginPath(); mg.arc(c.x, c.z, 2.2, 0, 7); mg.fill(); }
@@ -1095,7 +1100,12 @@ function separateCrowd() {
 }
 // ---------- Ana döngü ----------
 const camLook = new THREE.Vector3(), camPos = new THREE.Vector3(0, 30, 40), ray = new THREE.Raycaster();
-let curbAt = 0;
+let curbAt = 0, boundaryToastAt = -10000;
+let fpsFrames = 0, fpsStart = performance.now(), districtUiAt = 0;
+const trialInfo = document.createElement('div');
+trialInfo.id = 'trialInfo';
+trialInfo.style.cssText = 'position:fixed;left:50%;bottom:4px;transform:translateX(-50%);z-index:30;pointer-events:none;background:rgba(20,24,30,.48);color:rgba(255,255,255,.9);font:600 10px/1.4 system-ui,sans-serif;padding:1px 7px;border-radius:8px;white-space:nowrap';
+document.body.appendChild(trialInfo);
 let lastPosAt = 0, last = performance.now(), mmT = 0, posT = 0, lastSent = '', uiT = 0, intro = 0;
 function loop(now: number) {
   const dt = Math.min(.05, (now - last) / 1000), rdt = Math.min(1, (now - last) / 1000); last = now; const time = now / 1000;
@@ -1150,6 +1160,10 @@ function loop(now: number) {
     }
     if (camMode === 'first' && m <= .12) hero.group.rotation.y = yaw + Math.PI;
     }
+    if (me && zone === 'out' && districts.constrain(P)) {
+      if (driving) { driving.place(P.x, P.z, driving.h); driving.v = 0; }
+      if (now - boundaryToastAt > 4000) { boundaryToastAt = now; toast('🗺️ Mahalle sınırına geldin. Kükürtlü ve Alemdar içinde gezinebilirsin.', 2200); }
+    }
     if (helpJob) { helpJob.t += rdt; if (helpJob.t >= 2) finishHelp(); }
     updateMission(rdt);
     hero.animate(dt, heroSpeed, !!helpJob || (!!ms && ms.prog > 0 && objOf()?.k === 'work'));
@@ -1196,7 +1210,7 @@ function loop(now: number) {
         const steps = Math.ceil(want.distanceTo(head) / .4); for (let i = 1; i <= steps; i++) { const q = head.clone().lerp(want, i / steps); if (bx(q)) { want = head.clone().lerp(want, Math.max(.25, (i - 1.6) / steps)); break; } }
       }
       // binaların içine girmesin (OSM binaları)
-      if (!inApt && !inDepo) { const steps = Math.ceil(want.distanceTo(head) / .5); for (let i = 1; i <= steps; i++) { const q = head.clone().lerp(want, i / steps); if (world.polys.solidAt(q.x, q.y, q.z)) { want = head.clone().lerp(want, Math.max(0, (i - 1.5) / steps)); break; } } }
+      if (!inApt && !inDepo) { const steps = Math.ceil(want.distanceTo(head) / .5); for (let i = 1; i <= steps; i++) { const q = head.clone().lerp(want, i / steps); if (world.polys.solidAt(q.x, q.y, q.z) || districts.solidAt(q.x, q.y, q.z)) { want = head.clone().lerp(want, Math.max(0, (i - 1.5) / steps)); break; } } }
       want.y = Math.max(onTerrace ? APT_TOP_Y + 0.45 : inDepo ? DEPO_Y + .3 : .35, want.y);
       // araçtayken engel kamerayı yaklaştırırsa yukarı kaldır (aracın içine girmesin)
       if (driving && want.distanceTo(head) < d * .7) { const pp = 1.15; want = new THREE.Vector3(head.x + Math.sin(yaw) * Math.cos(pp) * d, head.y + Math.sin(pp) * d, head.z + Math.cos(yaw) * Math.cos(pp) * d); }
@@ -1207,6 +1221,19 @@ function loop(now: number) {
   const targetFov = driving ? 60 + Math.min(8, Math.abs(driving.v) * 0.42) : 60;
   if (Math.abs(camera.fov - targetFov) > 0.05) { camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 6); camera.updateProjectionMatrix(); }
   world.followSun(me ? P.x : 0, me ? P.z : 0);
+  districts.update(me ? P.x : 0, me ? P.z : 0, !me || zone === 'out' || zone === 'in');
+  fpsFrames++;
+  if (now - fpsStart >= 1000) {
+    const fps = Math.round(fpsFrames * 1000 / (now - fpsStart));
+    trialInfo.dataset.fps = String(fps);
+    fpsFrames = 0; fpsStart = now;
+  }
+  if (now - districtUiAt > 500) {
+    districtUiAt = now;
+    const hood = me ? districts.hoodAt(P.x, P.z) : '';
+    const tx = (hood ? hood + ' · ' : '') + (trialInfo.dataset.fps ?? '–') + ' FPS';
+    if (trialInfo.textContent !== tx) trialInfo.textContent = tx;
+  }
   // dünya güncellemeleri
   const actors = [{ x: P.x, z: P.z }]; for (const p of peers.values()) actors.push(p.av.group.position); for (const n of npcs) actors.push(n.av.group.position);
   world.update(dt, time, me ? actors : actors.slice(1));
@@ -1238,7 +1265,9 @@ function loop(now: number) {
 
   for (let i = floats.length - 1; i >= 0; i--) { const f = floats[i]; f.t += dt; f.s.position.y += dt * 1.1; f.s.material.opacity = 1 - f.t / 1.6; if (f.t > 1.6) { scene.remove(f.s); floats.splice(i, 1); } }
   if (me && now - mmT > 90) { mmT = now; drawMinimap(); }
-  if (composer) composer.render(); else renderer.render(scene, camera);
+  districts.beginRender(me ? P.x : 0, me ? P.z : 0);
+  try { if (composer) composer.render(); else renderer.render(scene, camera); }
+  finally { districts.endRender(); }
   requestAnimationFrame(loop);
 }
 function updatePrompt() {
@@ -1287,4 +1316,4 @@ async function checkVersion() {
 void checkVersion(); setInterval(checkVersion, 90000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) void checkVersion(); });
 requestAnimationFrame(loop);
-(window as unknown as { __pm: unknown }).__pm = { sim: sim.debug, charCreator: charCreator.debug, hero, get bbq() { return bbqState; }, get aptPinOpen() { return aptPinOpen; }, openAptPin, pressAptPin,  audio, ambience,  catQ, VET,  life,  get ms() { return ms; }, startMission, missionFor, callBoss, crash, callPolice, npcs, get police() { return police; }, get tutOpen() { return tutOpen; }, setClock: (c: number | null) => { clockOverride = c; dayT = 0; }, resetCd: () => { crashCd = 0; }, addXp, spawnKid, get kid() { return kid; }, traffic, scene, get zone() { return zone; }, get fading() { return fading; }, passDoor, DOORS, nearDoor, world, players, peers, get me() { return me; }, P, vehicles, get driving() { return driving; }, custs, locals, enterVehicle, exitVehicle, talk, drv, renderer, composer, bloomPass, get yaw() { return yaw; }, set yaw(v: number) { yaw = v; }, set pitch(v: number) { pitch = v; } };
+(window as unknown as { __pm: unknown }).__pm = { districts, camera, route, sim: sim.debug, charCreator: charCreator.debug, hero, get bbq() { return bbqState; }, get aptPinOpen() { return aptPinOpen; }, openAptPin, pressAptPin,  audio, ambience,  catQ, VET,  life,  get ms() { return ms; }, startMission, missionFor, callBoss, crash, callPolice, npcs, get police() { return police; }, get tutOpen() { return tutOpen; }, setClock: (c: number | null) => { clockOverride = c; dayT = 0; }, resetCd: () => { crashCd = 0; }, addXp, spawnKid, get kid() { return kid; }, traffic, scene, get zone() { return zone; }, get fading() { return fading; }, passDoor, DOORS, nearDoor, world, players, peers, get me() { return me; }, P, vehicles, get driving() { return driving; }, custs, locals, enterVehicle, exitVehicle, talk, drv, renderer, composer, bloomPass, get yaw() { return yaw; }, set yaw(v: number) { yaw = v; }, set pitch(v: number) { pitch = v; } };
