@@ -629,3 +629,21 @@ body.mobile.landscape #ticker{bottom:calc(70px + var(--sab, 0px));left:calc(130p
   .sales-filters button { flex: none; min-height: 36px; }
   #simPcModal .sim-pc-body.sales-host { padding: 8px; }
 }
+
+/* Çıkış onayı */
+#btnExit{white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;gap:4px}
+#btnExit .exit-label{font-size:14px;font-weight:700}
+body.mobile #btnExit{display:none}
+@media(max-width:600px){#btnExit .exit-label{display:none}}
+#exitConfirm{position:fixed;inset:0;z-index:200;display:flex;align-items:center;justify-content:center;padding:12px;background:rgba(9,18,36,.62);pointer-events:auto;touch-action:manipulation}
+.exit-card{width:min(360px,100%);max-height:calc(100dvh - 24px);overflow:auto;background:#fffdf5;color:#1f2937;border:3px solid #ffcf1f;border-radius:20px;padding:20px;text-align:center;box-shadow:0 18px 50px rgba(0,0,0,.4)}
+.exit-icon{font-size:36px;line-height:1.1;margin-bottom:8px}
+#exitTitle{font-size:21px;line-height:1.25}
+#exitSaveMsg{margin:10px 0 18px;color:#475569;font-size:15px}
+.exit-actions{display:flex;gap:10px}
+.exit-actions button{flex:1;min-height:46px;font-size:16px;font-weight:800;border-radius:12px}
+#exitStay{background:#16a34a;color:#fff}
+#exitGo{background:#fee2e2;color:#991b1b}
+#exitStay:focus-visible,#exitGo:focus-visible{outline:3px solid #1d4ed8;outline-offset:2px}
+.exit-actions button:disabled{opacity:.55;cursor:default}
+@media(max-height:450px){.exit-card{padding:14px}.exit-icon{font-size:26px;margin-bottom:4px}#exitSaveMsg{margin:7px 0 12px}}

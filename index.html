@@ -68,7 +68,7 @@
     <button id="btnPanel" title="Görevler (Tab)">📋</button>
     <button id="btnCam" title="Kamera (V)">🎥</button>
     <button id="btnSound" title="Ses (M)">🔊</button>
-    <button id="btnExit" title="Çıkış Yap" aria-label="Çıkış Yap">🚪</button>
+    <button type="button" id="btnExit" title="Çıkış" aria-label="Çıkış" aria-haspopup="dialog"><span aria-hidden="true">🚪</span> <span class="exit-label">Çıkış</span></button>
     <button id="menuBtn" class="mOnly" title="Menü" aria-label="Menü" aria-expanded="false">☰</button>
   </div>
   <div id="menu" class="hide" role="menu">
@@ -123,5 +123,16 @@
 <div id="confetti"></div>
 <div id="toasts" role="status" aria-live="polite"></div>
 <script type="module" src="./src/main.ts"></script>
+<div id="exitConfirm" class="hide">
+  <div class="exit-card" role="alertdialog" aria-modal="true" aria-labelledby="exitTitle" aria-describedby="exitSaveMsg">
+    <div class="exit-icon" aria-hidden="true">👋</div>
+    <h2 id="exitTitle">Oyundan çıkmak istiyor musun?</h2>
+    <p id="exitSaveMsg" role="status" aria-live="polite">İlerlemen kaydediliyor…</p>
+    <div class="exit-actions">
+      <button type="button" id="exitStay">Kal</button>
+      <button type="button" id="exitGo">Çıkış Yap</button>
+    </div>
+  </div>
+</div>
 </body>
 </html>

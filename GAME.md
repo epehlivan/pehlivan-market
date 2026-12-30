@@ -229,3 +229,6 @@ Apartman kapısı duvardan yaklaşık 2,86 m açıktaydı: v2'deki gibi `bb.max.
 - PehlivanOS → 🛍️ Satış Yöntemleri: 10 kategoride 120 yöntem. Veri ve kurallar `src/sales.ts`, arayüz `src/salesUI.ts` içindedir.
 - Aynı anda en fazla 6 yöntem çalışır; ortak etkiler sınırlıdır ve bu yöntemlerle en fazla 8 müşteri olur. Süreler market açıkken azalır.
 - Sunucu market kaydındaki isteğe bağlı `sales` alanında saklanır. Sezon 3 değişmedi; eski kayıtlar çalışmaya devam eder.
+
+## Çıkış onayı (30.12.2026)
+- Üst çubuktaki 🚪 Çıkış düğmesi, mobil menü ve Hesabım panelindeki Çıkış Yap aynı onay penceresini açar. Kal, Esc veya dışarı dokunma oyunda bırakır. Çıkıştan önce ilerleme kaydedilir; kayıt gönderilemezse oyuncu oyunda kalır.

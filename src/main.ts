@@ -49,6 +49,23 @@ const audio = new Audio();
 const ambience = new Ambience(audio);
 // 5. adım: ambiyans yalnız kullanıcı hareketinden sonra başlar (otomatik oynatma engeline takılmaz)
 const ambStart = () => { if (me) ambience.start(); };
+addEventListener('keydown', e => {
+  const overlay = document.getElementById('exitConfirm');
+  if (!overlay || overlay.classList.contains('hide')) return;
+  e.stopImmediatePropagation();
+  if (e.key === 'Escape') { e.preventDefault(); closeExitDialog(); return; }
+  if (e.key === 'Tab') {
+    e.preventDefault();
+    const buttons = ['exitStay', 'exitGo'].map(id => $(id) as HTMLButtonElement).filter(b => !b.disabled);
+    if (buttons.length) {
+      const i = buttons.indexOf(document.activeElement as HTMLButtonElement);
+      buttons[(i + (e.shiftKey ? -1 : 1) + buttons.length) % buttons.length].focus();
+    }
+    return;
+  }
+  e.preventDefault();
+  if (e.key === 'Enter' && !e.repeat && document.activeElement === $('exitStay')) closeExitDialog();
+}, true);
 addEventListener('pointerdown', ambStart, { passive: true }); addEventListener('keydown', ambStart); addEventListener('touchend', ambStart, { passive: true });
 world.onDoor = () => audio.play('door');
 
@@ -938,7 +955,7 @@ function renderPanel() {
   }
   $('panelBody').innerHTML = h;
 }
-$('panelBody').addEventListener('click', e => { const t = e.target as HTMLElement; if (t.closest('[data-leader]')) { setPanel(false); sim.openLeaderboard(); return; } if (t.closest('[data-logout]')) { void logout(); return; } const b = (e.target as HTMLElement).closest('button[data-call]'); if (b && !ms && !callOpen) { setPanel(false); callBoss(); } });
+$('panelBody').addEventListener('click', e => { const t = e.target as HTMLElement; if (t.closest('[data-leader]')) { setPanel(false); sim.openLeaderboard(); return; } if (t.closest('[data-logout]')) { openExitDialog(); return; } const b = (e.target as HTMLElement).closest('button[data-call]'); if (b && !ms && !callOpen) { setPanel(false); callBoss(); } });
 $('tabs').addEventListener('click', e => { const b = (e.target as HTMLElement).closest('button'); if (!b) return; tab = b.dataset.t as typeof tab; if (tab === 'board') void net.refreshBoard(); for (const x of $('tabs').querySelectorAll('button')) x.setAttribute('aria-pressed', String(x === b)); renderPanel(); });
 function setPanel(open: boolean) {
   $('panel').classList.toggle('closed', !open);
@@ -949,7 +966,7 @@ function togglePanel() { setPanel($('panel').classList.contains('closed')); }
 function toggleSound() { const on = audio.toggle(); ambience.start(); ambience.setMuted(); $('btnSound').textContent = on ? '🔊' : '🔇'; $('menuSound').textContent = (on ? '🔊' : '🔇') + ' Ses'; toast(on ? 'Ses açık' : 'Ses kapalı', 1200); }
 $('btnPanel').onclick = togglePanel; $('btnCam').onclick = cycleCam; $('btnSound').onclick = toggleSound; $('btnSound').textContent = audio.enabled ? '🔊' : '🔇'; $('menuSound').textContent = (audio.enabled ? '🔊' : '🔇') + ' Ses';
 $('btnOnline').onclick = () => { setPanel(true); ($('tabs').querySelector('[data-t=players]') as HTMLButtonElement).click(); };
-$('btnExit').onclick = () => { void logout(); };
+$('btnExit').onclick = () => { openExitDialog(); };
 for (const b of document.querySelectorAll<HTMLButtonElement>('#emotes button')) b.onclick = () => emote(b.dataset.emote!);
 $('panelClose').onclick = () => setPanel(false);
 $('sheetBackdrop').onclick = () => setPanel(false);
@@ -964,7 +981,7 @@ addEventListener('resize', () => { if (!isMobileUI()) document.body.classList.re
     const b = (e.target as HTMLElement).closest('button') as HTMLButtonElement | null; if (!b) return;
     if (b.dataset.emote) { emote(b.dataset.emote); close(); return; }
     const a = b.dataset.act;
-    if (a === 'leader') sim.openLeaderboard(); else if (a === 'cam') cycleCam(); else if (a === 'sound') toggleSound(); else if (a === 'exit') { close(); void logout(); return; }
+    if (a === 'leader') sim.openLeaderboard(); else if (a === 'cam') cycleCam(); else if (a === 'sound') toggleSound(); else if (a === 'exit') { close(); openExitDialog(); return; }
     else if (a === 'bigmap') { document.body.classList.toggle('bigmap'); }
     else if (a === 'map') { document.body.classList.toggle('nomap'); localStorage.setItem('pm3_nomap', document.body.classList.contains('nomap') ? '1' : '0'); }
     if (a !== 'sound' && a !== 'map') close();
@@ -1115,17 +1132,97 @@ function saveNotice(message: string, fatal: boolean) {
 }
 accounts.onProblem = saveNotice;
 
-async function logout() {
-  if (!me || loggingOut) return;
-  loggingOut = true;
-  if (driving) exitVehicle();
+let exitConfirmed = false;
+let exitDialogToken = 0;
+let exitOpenedAt = 0;
+let exitBlockedWarned = false;
+const exitDialogOpen = () => !$('exitConfirm').classList.contains('hide');
+
+function stopExitMovement() {
+  for (const k in keys) keys[k] = false;
+  joy = { x: 0, y: 0, full: false };
+  drv.l = false; drv.r = false; drv.g = false; drv.b = false;
+  for (const id of ['dL', 'dR', 'dG', 'dB']) $(id).classList.remove('on');
+  sprintToggle = false;
+}
+
+async function saveBeforeExit(): Promise<boolean> {
   clearTimeout(changeSaveT); changeSaveT = 0;
   persist(true);
-  if (!accounts.blocked) {
-    const ok = await accounts.flush();
-    if (!ok && !accounts.blocked && !confirm('Son ilerlemen kaydedilemedi. Yine de çıkış yapılsın mı?')) { loggingOut = false; return; }
+  if (accounts.blocked) return false;
+  try { return await accounts.flush(); } catch { return false; }
+}
+
+function openExitDialog() {
+  if (!me || loggingOut || exitDialogOpen()) return;
+  stopExitMovement();
+  exitBlockedWarned = false;
+  exitOpenedAt = performance.now();
+  const token = ++exitDialogToken;
+  $('menu').classList.add('hide'); $('menuBtn').setAttribute('aria-expanded', 'false');
+  $('exitSaveMsg').textContent = 'İlerlemen kaydediliyor…';
+  ($('exitStay') as HTMLButtonElement).disabled = false;
+  ($('exitGo') as HTMLButtonElement).disabled = false;
+  $('exitGo').textContent = 'Çıkış Yap';
+  $('exitConfirm').classList.remove('hide');
+  $('exitStay').focus();
+  void saveBeforeExit().then(ok => {
+    if (token !== exitDialogToken || !exitDialogOpen() || loggingOut) return;
+    $('exitSaveMsg').textContent = ok ? 'İlerlemen kaydedildi.' :
+      accounts.blocked ? 'Bu oturumda ilerleme kaydedilemiyor. Çıkarsan son kaydedilmemiş ilerleme kaybolabilir.' :
+      'İlerlemen henüz kaydedilemedi. Çıkmadan önce tekrar kaydetmeyi deneyeceğiz.';
+    if (accounts.blocked) exitBlockedWarned = true;
+  });
+}
+
+function closeExitDialog() {
+  if (loggingOut || !exitDialogOpen()) return;
+  ++exitDialogToken;
+  $('exitConfirm').classList.add('hide');
+  stopExitMovement();
+  (document.activeElement as HTMLElement | null)?.blur();
+}
+
+{
+  const overlay = $('exitConfirm');
+  let downOnOverlay = false;
+  overlay.addEventListener('pointerdown', e => { downOnOverlay = e.target === overlay; });
+  overlay.addEventListener('click', e => {
+    if (e.target === overlay && downOnOverlay) closeExitDialog();
+    downOnOverlay = false;
+  });
+  $('exitStay').onclick = () => closeExitDialog();
+  $('exitGo').onclick = e => {
+    if (!exitDialogOpen() || loggingOut || performance.now() - exitOpenedAt < 350 || e.detail > 1) return;
+    exitConfirmed = true;
+    void logout();
+  };
+}
+
+async function logout() {
+  if (!me || loggingOut || !exitConfirmed || !exitDialogOpen()) return;
+  exitConfirmed = false;
+  loggingOut = true;
+  stopExitMovement();
+  ($('exitStay') as HTMLButtonElement).disabled = true;
+  ($('exitGo') as HTMLButtonElement).disabled = true;
+  $('exitSaveMsg').textContent = 'İlerlemen kaydediliyor…';
+  if (driving) exitVehicle();
+
+  const ok = await saveBeforeExit();
+  if (!ok && !(accounts.blocked && exitBlockedWarned)) {
+    loggingOut = false;
+    ($('exitStay') as HTMLButtonElement).disabled = false;
+    ($('exitGo') as HTMLButtonElement).disabled = false;
+    $('exitSaveMsg').textContent = accounts.blocked
+      ? 'Bu oturumda ilerleme kaydedilemiyor. Çıkarsan son kaydedilmemiş ilerleme kaybolabilir.'
+      : 'İlerlemen kaydedilemedi, oyundan çıkmadık. Bağlantını kontrol edip tekrar deneyebilirsin.';
+    if (accounts.blocked) { exitBlockedWarned = true; $('exitGo').textContent = 'Yine de Çıkış Yap'; }
+    $('exitStay').focus();
+    return;
   }
   accountReady = false;
+  clearTimeout(changeSaveT); changeSaveT = 0;
   ambience.setActive(false);
   try { await Promise.race([net.leave(), new Promise(r => setTimeout(r, 1500))]); } catch { /* sayfa yenilenecek */ }
   await accounts.logout();
@@ -1257,7 +1354,7 @@ function loop(now: number) {
       const peds = [...npcs.filter(n => !n.down).map(n => ({ x: n.av.group.position.x, z: n.av.group.position.z, hit: () => n.fall() })), ...life.near(v.x, v.z, 9)];
       catQ.checkHit(v);
       for (const n of npcs) { const g = n.av.group.position; if (!n.down && sp0 > 3 && Math.hypot(g.x - v.x, g.z - v.z) < 5 + sp0 * .3) n.hop(v.x, v.z); }
-      const frozen = tutOpen || callOpen || (police && police.phase === 'talk');
+      const frozen = tutOpen || callOpen || (police && police.phase === 'talk') || exitDialogOpen();
       const res = v.drive(dt, frozen ? { gas: 0, steer: 0, hand: true } : { gas, steer: st, hand: !!keys[' '] }, world, vehicles, peds);
       if (frozen) v.v *= .8;
       if (res.curb > 2.2 && now - curbAt > 3500) { curbAt = now; toast('🚧 Kaldırıma çıkamazsın, yolda kal!', 1500); audio.play('click'); }
@@ -1270,9 +1367,9 @@ function loop(now: number) {
     let ix = (keys.d || keys.arrowright ? 1 : 0) - (keys.a || keys.arrowleft ? 1 : 0) + joy.x;
     let iz = (keys.s || keys.arrowdown ? 1 : 0) - (keys.w || keys.arrowup ? 1 : 0) + joy.y;
     const m = Math.min(1, Math.hypot(ix, iz));
-    const busy = !!helpJob || fading || aptPinOpen || tutOpen || (!!police && police.phase === 'talk');
+    const busy = !!helpJob || fading || aptPinOpen || tutOpen || (!!police && police.phase === 'talk') || exitDialogOpen();
     doorCd -= dt;
-    if (!driving && !fading && doorCd <= 0) { const nd = nearDoor(.9); if (nd && nd.d.auto && Math.abs(P.x - (zone === 'out' ? nd.d.out.x : nd.d.inn.x)) < nd.d.w && Math.abs(P.z - (zone === 'out' ? nd.d.out.z : nd.d.inn.z)) < .85) passDoor(nd.d); }
+    if (!driving && !fading && doorCd <= 0 && !exitDialogOpen()) { const nd = nearDoor(.9); if (nd && nd.d.auto && Math.abs(P.x - (zone === 'out' ? nd.d.out.x : nd.d.inn.x)) < nd.d.w && Math.abs(P.z - (zone === 'out' ? nd.d.out.z : nd.d.inn.z)) < .85) passDoor(nd.d); }
     if (m > .12 && !busy) {
       const a = Math.atan2(ix, iz); ix = Math.sin(a) * m; iz = Math.cos(a) * m;
       const cy = camMode === 'orbit' ? orbitAng : yaw;
@@ -1306,7 +1403,7 @@ function loop(now: number) {
     updateMission(rdt);
     hero.animate(dt, heroSpeed, !!helpJob || (!!ms && ms.prog > 0 && objOf()?.k === 'work'));
     updateGuide(now, time);
-    sim.update(dt, time);
+    if (!loggingOut) sim.update(dt, time);
     // prompt
     if (now - uiT > 100) { uiT = now; updatePrompt(); }
     // ağ: konum yayını 10 Hz
