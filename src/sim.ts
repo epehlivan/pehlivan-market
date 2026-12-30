@@ -24,7 +24,7 @@ export const SIM_PRODUCTS: SimProduct[] = [
   { id: 'sut', name: 'Süt 1L', icon: '🥛', zone: 'Soğuk Dolap', color: '#5fa8e8', boxQty: 6, cost: 28, market: 40, maxStock: 24, pos: { x: -4.5, z: -8.3 } },
   { id: 'makarna', name: 'Makarna', icon: '🍝', zone: 'Orta Raf', color: '#e6b83a', boxQty: 8, cost: 18, market: 26, maxStock: 32, pos: { x: -2.0, z: 2.2 } },
   { id: 'biskuvi', name: 'Bisküvi & Çikolata', icon: '🍫', zone: 'Atıştırmalık Rafı', color: '#c84b31', boxQty: 10, cost: 15, market: 24, maxStock: 40, pos: { x: -6.0, z: 2.2 } },
-  { id: 'icecek', name: 'Soğuk İçecek (Cappy/Pepsi)', icon: '🥤', zone: 'İçecek Dolabı', color: '#189c4b', boxQty: 6, cost: 22, market: 35, maxStock: 24, pos: { x: 11.2, z: 3.3 } },
+  { id: 'icecek', name: 'Soğuk İçecek', icon: '🥤', zone: 'İçecek Dolabı', color: '#189c4b', boxQty: 6, cost: 22, market: 35, maxStock: 24, pos: { x: 11.2, z: 3.3 } },
   { id: 'su5l', name: '5L Su', icon: '💧', zone: 'Su Alanı', color: '#38bdf8', boxQty: 4, cost: 25, market: 38, maxStock: 20, pos: { x: -12.3, z: 0.5 } },
   { id: 'manav', name: 'Manav (Meyve-Sebze)', icon: '🍅', zone: 'Manav Kasaları', color: '#22a861', boxQty: 8, cost: 30, market: 46, maxStock: 32, pos: { x: -6.6, z: 8.1 } },
   { id: 'kuruyemis', name: 'Kuruyemiş', icon: '🥜', zone: 'Kuruyemiş Tezgâhı', color: '#b07a3c', boxQty: 6, cost: 45, market: 68, maxStock: 24, pos: { x: -12.0, z: -7.2 } },

@@ -25,7 +25,7 @@ export const TASKS: Task[] = [
   one('manav1', 'Manav', 'Sebze-meyveleri paketle, streçle', 30, -12, 3.6, 40, 'Manav'),
   one('manav2', 'Manav', 'Çürük ve ezik meyveleri ayıkla', 20, -10, 3.6, 25, 'Manav'),
   one('manav3', 'Manav', 'Manav kasalarını (muz, portakal) doldur', 20, -7.3, 6, 25, 'Manav'),
-  one('ice1', 'İçecek', 'Cappy ve meşrubat dolaplarını doldur', 25, -5, -8.1, 35, 'Soğuk dolaplar'),
+  one('ice1', 'İçecek', 'Meyve suyu ve meşrubat dolaplarını doldur', 25, -5, -8.1, 35, 'Soğuk dolaplar'),
   one('ice2', 'İçecek', 'Su ve damacanaları diz', 25, -12.2, -3, 30, 'Su reyonu'),
   one('ice3', 'İçecek', 'Dondurma dolabını kontrol et, buzunu al', 25, -3, 5.3, 20, 'Dondurma dolabı'),
   one('raf4', 'Raf', 'Orta gondol raflara mal diz', 35, -4, -3, 45, 'Gondol reyonu'),

@@ -232,3 +232,9 @@ Apartman kapısı duvardan yaklaşık 2,86 m açıktaydı: v2'deki gibi `bb.max.
 
 ## Çıkış onayı (30.12.2026)
 - Üst çubuktaki 🚪 Çıkış düğmesi, mobil menü ve Hesabım panelindeki Çıkış Yap aynı onay penceresini açar. Kal, Esc veya dışarı dokunma oyunda bırakır. Çıkıştan önce ilerleme kaydedilir; kayıt gönderilemezse oyuncu oyunda kalır.
+
+## Market içi – 4 fotoğraf (31.12.2026)
+- Yedek: yedek-market-ici-foto2-oncesi (c4cd2c6). yedek-market-ici-foto-oncesi önceki bir sürümde zaten vardı, değiştirilmedi.
+- İç mekân: panelli tavan ve havalandırmalar, açık gri karolar, arka-sol köşede kırmızı fayans, dolu içecek dolapları, atıştırmalık dolu raf başları, manav, paslanmaz üstlü kasa ve tel sepetler. Etiketler markasız.
+- Dış bina, otopark, iki yan giriş, oyun noktaları ve müşteri yolları korundu. Yeni ürün görselleri tek doku atlasında birleştirildi.
+- Yerel ?qa=1 ile masaüstü ve 844×390 mobilde giriş, raf doldurma, nakit ve kartla ödeme ve PehlivanOS denendi. Gerçek telefonda test edilmedi.
